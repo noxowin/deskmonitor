@@ -38,9 +38,10 @@ namespace deskmonitor
     {
         private readonly SamplingController _sampling;
         private readonly Action<string, string, bool> _changePluginVisibility;
+        private readonly BatteryPanelActions _batteryActions;
         private TaskbarWindow _owner;
         private bool _dark;
-        private int _column = -1;
+        private OverlayDetailSelection _selection;
         private bool _dismissed;
         private IDetailView _current;
 
@@ -55,10 +56,12 @@ namespace deskmonitor
 
         internal DetailWindow(SamplingController sampling) : this(null, sampling) { }
 
-        internal DetailWindow(TaskbarWindow owner, SamplingController sampling, Action<string, string, bool> changePluginVisibility = null)
+        internal DetailWindow(TaskbarWindow owner, SamplingController sampling, Action<string, string, bool> changePluginVisibility = null,
+            BatteryPanelActions batteryActions = null)
         {
             _sampling = sampling ?? throw new ArgumentNullException(nameof(sampling));
             _changePluginVisibility = changePluginVisibility;
+            _batteryActions = batteryActions;
             InitializeComponent();
             _owner = owner;
 
@@ -255,10 +258,11 @@ namespace deskmonitor
         }
 
         // ---------- Column switching ----------
-        public void ShowColumn(int column)
+        internal void ShowColumn(OverlayDetailSelection selection)
         {
             if (_owner == null) throw new InvalidOperationException("DetailWindow has no taskbar anchor.");
-            _column = column;
+            _selection = selection;
+            int column = Column;
             _current = column switch
             {
                 0 => new CpuDetailView(_dark),
@@ -266,7 +270,7 @@ namespace deskmonitor
                 2 => new DiskDetailView(_dark),
                 3 => new GpuDetailView(_dark),
                 4 => new NetDetailView(_dark),
-                _ when column >= TaskbarWindow.FirstPluginSlot => new PluginDetailView(column, _changePluginVisibility),
+                _ when column >= TaskbarWindow.FirstPluginSlot => new PluginDetailView(Target, _changePluginVisibility, _batteryActions),
                 _ => throw new ArgumentOutOfRangeException(nameof(column)),
             };
             // Network panel just opened: ask the sampler to refresh Wi-Fi details on its
@@ -296,12 +300,12 @@ namespace deskmonitor
             // process foreground rights, so this succeeds).
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero) WindowInterop.SetForegroundWindow(hwnd);
-            PositionNearTaskbar(column);
+            PositionNearTaskbar();
             // The HWND was born offscreen, so this first move can synchronously deliver
             // WM_DPICHANGED and rescale it to the clicked monitor. Flush that layout, then
             // anchor again using the FINAL physical size; the first pass only chooses the DPI.
             UpdateLayout();
-            PositionNearTaskbar(column);
+            PositionNearTaskbar();
             EnsureTopmost();
             // Win10: force one more present now that the window sits at its final on-screen
             // spot — the first frame of a window born offscreen can still be dropped by
@@ -391,7 +395,7 @@ namespace deskmonitor
         }
 
         // ---------- Placement: next to the taskbar's screen edge, aligned to the column ----------
-        private void PositionNearTaskbar(int column)
+        private void PositionNearTaskbar()
         {
             var owner = _owner;
             if (owner == null) return;
@@ -420,7 +424,7 @@ namespace deskmonitor
                 // metrics are gone), so both numbers come from the owner's live layout.
                 double logicalWidth = owner.LogicalWidth;
                 if (logicalWidth <= 0) return;   // every metric off — nowhere to anchor
-                double ratio = owner.ColumnCenter(column) / logicalWidth;
+                double ratio = owner.ColumnCenter(Target) / logicalWidth;
                 double centerX = orect.left + (orect.right - orect.left) * ratio;
                 left = (int)Math.Round(centerX - w / 2.0);
                 top = edge == 0 ? orect.top - h - 8      // just above a bottom taskbar row
@@ -431,7 +435,7 @@ namespace deskmonitor
                 // Side-docked (vertical) taskbar: centre on the column strip's Y centre.
                 double logicalHeight = owner.LogicalHeight;
                 if (logicalHeight <= 0) return;
-                double ratio = owner.ColumnCenterY(column) / logicalHeight;
+                double ratio = owner.ColumnCenterY(Target) / logicalHeight;
                 double centerY = orect.top + (orect.bottom - orect.top) * ratio;
                 top = (int)Math.Round(centerY - h / 2.0);
                 left = edge == 2 ? orect.right + 8       // right of a left-docked taskbar
@@ -468,8 +472,8 @@ namespace deskmonitor
         }
 
         // ---------- Pinned mode ----------
-        /// <summary>The hit slot passed to <see cref="ShowColumn"/>.</summary>
-        public int Column => _column;
+        internal OverlayDetailTarget Target => _selection?.Target ?? OverlayDetailTarget.None;
+        public int Column => Target.Slot;
 
         /// <summary>True while pinned: focus loss no longer closes the window.</summary>
         public bool IsPinned { get; private set; }
@@ -509,14 +513,15 @@ namespace deskmonitor
                 Top = _prePinTop;
                 ClampToWorkArea(-bandDelta);
             }
-            Title = pinned ? (_column switch { 0 => "CPU", 1 => "内存", 2 => "磁盘", 3 => "GPU", _ => "网络" }) : "Detail";
+            Title = pinned ? (Column switch { 0 => "CPU", 1 => "内存", 2 => "磁盘", 3 => "GPU", 4 => "网络",
+                _ => (_current as PluginDetailView)?.DisplayTitle ?? "插件" }) : "Detail";
             // Keep the overlay's pressed/selected highlight in step with the form:
             // pinned → the column is press-disabled, so it must not look pressed;
             // unpinned → the flyout is open again, so its column is selected (restores
             // the "flyout open ⟺ column selected" invariant; the next click toggles it
             // closed instead of tearing down + reopening).
-            if (pinned) _owner?.RequestDeselect(_column);
-            else _owner?.RequestSelect(_column);
+            if (pinned) _owner?.RequestDeselect(_selection);
+            else _owner?.RequestSelect(_selection);
             PinIcon.Icon = pinned ? FluentSystemIcons.Pin_16_Filled : FluentSystemIcons.Pin_16_Regular;
             PinButton.ToolTip = pinned ? "取消固定" : "固定";
             PinStateChanged?.Invoke(this, pinned);
@@ -556,7 +561,7 @@ namespace deskmonitor
         {
             while (d != null)
             {
-                if (d is ButtonBase || d is ScrollBar) return true;
+                if (d is ButtonBase || d is ScrollBar || d is TextBoxBase || d is ComboBox) return true;
                 d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
             }
             return false;
@@ -568,16 +573,14 @@ namespace deskmonitor
             // A pinned window keeps living on focus loss — it closes via its ✕ button.
             if (_dismissed || IsPinned) return;
             _dismissed = true;
-            _owner?.RequestDeselect(_column);
+            _owner?.RequestDeselect(_selection);
             Close();
         }
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
-            // If the close didn't come from the deactivate path (✕ button, Alt+F4, App
-            // teardown), the overlay may still be highlighting our column — clear it.
-            // Column-aware, so it's a no-op if the selection has since moved on.
-            if (!_dismissed) _owner?.RequestDeselect(_column);
+            // A close through ✕, Alt+F4 or App teardown clears this opening's highlight.
+            if (!_dismissed) _owner?.RequestDeselect(_selection);
             // New window per open: allow real destruction. Flag dismissed so a
             // deactivation fired during close is a no-op.
             _dismissed = true;

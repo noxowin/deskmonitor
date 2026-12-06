@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -41,7 +42,7 @@ namespace deskmonitor
     /// other form — see <see cref="SetFloatingMode"/> and the floating-form section below.
     /// The taskbar keeps NO copy while the floating form is up.
     /// </summary>
-    public sealed class TaskbarWindow
+    public sealed partial class TaskbarWindow
     {
         private readonly SamplingController _sampling;
 
@@ -169,7 +170,7 @@ namespace deskmonitor
         private const float STRIP_VALUE_BAND_H = 17.5f; // the 13px value line's box ≈ 17.29
 
         // The most recent layout is cached per thread. Hover and redraw reuse the same geometry
-        // until settings, taskbar dimensions, or the number of plugin rows change.
+        // until settings, taskbar dimensions, or the plugin row geometry changes.
         [ThreadStatic] private static OverlayLayout _cachedLayout;
 
         private sealed class OverlayLayout
@@ -194,6 +195,7 @@ namespace deskmonitor
             public int NetRow;
 
             public readonly int[] Slots;
+            public readonly int[] PluginRows;
             public readonly float[] GroupLefts;
             public readonly int[] PositionColumns;
             public readonly int[] PositionRows;
@@ -202,16 +204,41 @@ namespace deskmonitor
             public OverlayLayout(int capacity)
             {
                 Slots = new int[capacity];
+                PluginRows = new int[capacity];
                 GroupLefts = new float[(capacity + 1) / 2];
                 PositionColumns = new int[capacity];
                 PositionRows = new int[capacity];
             }
 
             public float GroupLeft(int g) => GroupLefts[g];
-            public float GroupW(int g) => TaskbarWindow.GroupW(NetPos >= 0 && NetPos / 2 == g ? 3 : 0, Compact);
+            public float GroupW(int g)
+            {
+                int pos = g * 2;
+                if (UsesBatteryRing(pos) && (SlotAt(pos + 1) < 0 || UsesBatteryRing(pos + 1)))
+                    return BatteryRingPitch(Compact);
+                return TaskbarWindow.GroupW(NetPos >= 0 && NetPos / 2 == g ? 3 : 0, Compact);
+            }
+            public bool UsesBatteryRing(int pos) => pos >= 0 && pos < Count
+                && PluginGeometry.SectionFor(Slots[pos])?.UsesBatteryRing(PluginRows[pos]) == true;
             public bool SlotVisible(int slot) => IsSlotEnabled(SlotMask, slot);
             public int SlotAt(int pos) => pos >= 0 && pos < Count ? Slots[pos] : -1;
             public int PositionOf(int slot) => Array.IndexOf(Slots, slot, 0, Count);
+            public OverlayDetailTarget DetailAt(int pos)
+            {
+                int slot = SlotAt(pos);
+                var section = slot >= FirstPluginSlot ? PluginGeometry.SectionFor(slot) : null;
+                if (section?.BatteryOptions == null) return new OverlayDetailTarget(slot);
+                int row = PluginRows[pos];
+                return new OverlayDetailTarget(slot, section.OverlayDeviceId(row), row == section.OverflowRow);
+            }
+
+            public int PositionOf(OverlayDetailTarget target)
+            {
+                if (target.DeviceId == null && !target.IsOverflow) return PositionOf(target.Slot);
+                for (int pos = 0; pos < Count; pos++)
+                    if (SlotAt(pos) == target.Slot && DetailAt(pos).Equals(target)) return pos;
+                return -1;
+            }
             public bool NetVisible => NetPos >= 0;
             public int PosCol(int pos) => PositionColumns[pos];
             public int PosRow(int pos) => PositionRows[pos];
@@ -247,6 +274,7 @@ namespace deskmonitor
                 return pos == l.NetPos + 1 ? 0f : NetStripBlockH(l.Compact);
             if (l.GpuContent == GpuTaskbarContent.Both && l.SlotAt(pos) == 3)
                 return pos == l.TempPos ? 0f : GpuBothStripBlockH(l.Compact);
+            if (l.UsesBatteryRing(pos)) return BatteryRingPitch(l.Compact);
             return StripBlockH(l.Compact);
         }
 
@@ -292,8 +320,8 @@ namespace deskmonitor
 
         // Derive all geometry from the sampling mask (bit per slot, SystemSampler.Mask*),
         // the GPU 任务栏显示 content (slot 3 packs one or two rows) and 紧凑模式 (the item
-        // pitch — cell widths, row heights, insets). HORIZONTAL: fixed 70/84-DIP cells
-        // (compact 65/78), the width follows. VERTICAL: the available THICKNESS decides the
+        // pitch — cell widths, row heights, insets). HORIZONTAL: each group supplies its own
+        // width, with a tighter pitch for groups containing only rings. VERTICAL: the available THICKNESS decides the
         // form and the column count, so the window's size and the layout are mutually
         // dependent — ComputeTargetSize is the one caller that has to solve that circularity
         // (band clamp first, layout second); pass 0 for "not measured yet" → natural width.
@@ -329,12 +357,10 @@ namespace deskmonitor
                 {
                     // Fill the reserved row before appending a new one. This keeps the net
                     // and GPU blocks intact while closing interior gaps after any metric is hidden.
-                    if (hole >= 0)
-                    {
-                        layout.Slots[hole] = slot;
-                        hole = -1;
-                    }
-                    else layout.Slots[layout.Count++] = slot;
+                    int pos = hole >= 0 ? hole : layout.Count++;
+                    hole = -1;
+                    layout.Slots[pos] = slot;
+                    layout.PluginRows[pos] = i;
                 }
             }
             if (hole >= 0)
@@ -342,9 +368,12 @@ namespace deskmonitor
                 // No later one-row item filled the gap. Shift the intact blocks forward
                 // and move the single preceding row to the end, where an odd row may remain.
                 int single = layout.Slots[hole - 1];
+                int singleRow = layout.PluginRows[hole - 1];
                 Array.Copy(layout.Slots, hole + 1, layout.Slots, hole - 1, layout.Count - hole - 1);
+                Array.Copy(layout.PluginRows, hole + 1, layout.PluginRows, hole - 1, layout.Count - hole - 1);
                 layout.Count--;
                 layout.Slots[layout.Count - 1] = single;
+                layout.PluginRows[layout.Count - 1] = singleRow;
             }
             layout.NetPos = layout.PositionOf(4);
             if (gpuContent != GpuTaskbarContent.Usage)
@@ -515,7 +544,7 @@ namespace deskmonitor
         /// was toggled off. The owner (App) marshals this onto the WPF UI thread to show/hide
         /// the detail popup. Set by App before <see cref="Start"/> runs.
         /// </summary>
-        public Action<int> ToggleCallback;
+        internal Action<OverlayDetailSelection> ToggleCallback;
 
         /// <summary>
         /// Invoked on the taskbar thread when the overlay is right-clicked. The owner
@@ -580,7 +609,7 @@ namespace deskmonitor
         }
 
         // Placement settings: which side of the taskbar the overlay sits on, and (on the
-        // left) which anchor. Same volatile contract as _clickDisabledSlots — written by the
+        // left) which anchor. Same volatile contract as _clickDisabledTargets — written by the
         // WPF UI thread (startup / settings page), read on the taskbar thread in CalcPosition.
         private volatile bool _onLeft;
         private volatile bool _snapToStart;
@@ -618,7 +647,7 @@ namespace deskmonitor
         // (the later metrics shift forward to fill its row position — ComputeLayout; an
         // emptied group frees its width — ResizeForLayout) and its left-click press is
         // suppressed (hover retained). Same volatile single-writer contract as
-        // _clickDisabledSlots.
+        // _clickDisabledTargets.
         private volatile int _samplingEnabledMask = SystemSampler.DefaultMask;
 
         /// <summary>Thread-safe: replace the per-metric sampling mask and ask the taskbar
@@ -626,7 +655,7 @@ namespace deskmonitor
         /// a tick). Called by App once before <see cref="Start"/> (HWND still zero → field
         /// only; Start picks it up for the initial layout and applies it to the fresh
         /// sampler) and whenever the settings page toggles a metric. Kept separate from
-        /// _clickDisabledSlots so unpinning a window can't re-enable a sampling-disabled
+        /// _clickDisabledTargets so unpinning a window can't re-enable a sampling-disabled
         /// slot's press.</summary>
         public void SetMetricSamplingMask(int mask)
         {
@@ -903,73 +932,58 @@ namespace deskmonitor
         // slot 4 is the 网络 group's. A hidden slot has no centre (0) — it can never be
         // clicked or pinned into existence. Vertical mode: the cell's column centre (the
         // width-adaptive grid can put the slots in different columns).
-        internal float ColumnCenter(int slot)
+        internal float ColumnCenter(OverlayDetailTarget target)
         {
             if (_layoutVertical)
             {
                 var lv = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, true, _layoutAvailWidth, _compactLayout, _itemOrder, _pluginGeometry);
-                return VerticalSlotRect(lv, slot, out float left, out _, out float right, out _)
-                    ? (left + right) / 2f
-                    : 0f;
+                return TryDetailRect(lv, 0f, 0f, 0f, target, out var rect) ? (rect.left + rect.right) / 2f : 0f;
             }
             var l = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, false, 0f, _compactLayout, _itemOrder, _pluginGeometry);
-            int pos = l.PositionOf(slot);
+            int pos = l.PositionOf(target);
             return pos >= 0 ? l.GroupLeft(pos / 2) + l.GroupW(pos / 2) / 2f : 0f;
         }
 
         // Y centre of a hit slot — VERTICAL mode only (0 otherwise, unused there): the
         // cell's vertical centre; slot 4 (网络) centres over its two-row ↑/↓ block. Same
         // hidden-slot-returns-0 contract as ColumnCenter.
-        internal float ColumnCenterY(int slot)
+        internal float ColumnCenterY(OverlayDetailTarget target)
         {
             if (!_layoutVertical) return 0f;
             var l = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, true, _layoutAvailWidth, _compactLayout, _itemOrder, _pluginGeometry);
-            return VerticalSlotRect(l, slot, out _, out float top, out _, out float bottom)
-                ? (top + bottom) / 2f
-                : 0f;
+            return TryDetailRect(l, 0f, 0f, 0f, target, out var rect) ? (rect.top + rect.bottom) / 2f : 0f;
         }
 
-        /// <summary>
-        /// Thread-safe: clears the selected-column highlight and redraws — but only if
-        /// <paramref name="column"/> is still the selected one. Called by the WPF UI
-        /// thread when a detail popup closes itself (focus loss / its ✕ button); the
-        /// column guard keeps a closing pinned window from clearing a newer selection.
-        /// </summary>
-        public void RequestDeselect(int column)
+        // Post only an integer key to Win32. The selection object preserves the device
+        // identity and ensures a closing flyout can only clear its own highlight.
+        private readonly ConcurrentDictionary<int, OverlayDetailSelection> _detailRequests =
+            new ConcurrentDictionary<int, OverlayDetailSelection>();
+        private int _detailRequestId;
+
+        private void PostDetailRequest(uint message, OverlayDetailSelection selection)
         {
-            if (OverlayHwnd != IntPtr.Zero)
-                WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_DESELECT, new IntPtr(column), IntPtr.Zero);
+            var hwnd = OverlayHwnd;
+            if (hwnd == IntPtr.Zero || selection == null) return;
+            int key = Interlocked.Increment(ref _detailRequestId);
+            _detailRequests[key] = selection;
+            if (hwnd != OverlayHwnd || !WindowInterop.PostMessageW(hwnd, message, new IntPtr(key), IntPtr.Zero))
+                _detailRequests.TryRemove(key, out _);
         }
 
-        /// <summary>
-        /// Bitmask of hit slots whose left-click press is suppressed — set while
-        /// that slot's window is pinned (the pinned window owns it until unpinned or closed).
-        /// Hover is unaffected. Single writer (the WPF UI thread), read on the taskbar thread
-        /// in WndProc.
-        /// </summary>
-        private volatile HashSet<int> _clickDisabledSlots = new HashSet<int>();
+        internal void RequestDeselect(OverlayDetailSelection selection) => PostDetailRequest(WindowInterop.WM_APP_DESELECT, selection);
+        internal void RequestSelect(OverlayDetailSelection selection) => PostDetailRequest(WindowInterop.WM_APP_SELECT, selection);
 
-        /// <summary>Thread-safe: suppress or restore a hit slot's press. Idempotent.</summary>
-        public void SetColumnClickEnabled(int slot, bool enabled)
-        {
-            if (slot < 0 || _clickDisabledSlots.Contains(slot) != enabled) return;
-            var updated = new HashSet<int>(_clickDisabledSlots);
-            if (enabled) updated.Remove(slot);
-            else updated.Add(slot);
-            _clickDisabledSlots = updated;
-        }
+        // Pinned detail targets suppress presses while retaining hover. The WPF UI thread
+        // replaces the set as one reference and WndProc only reads it.
+        private volatile HashSet<OverlayDetailTarget> _clickDisabledTargets = new HashSet<OverlayDetailTarget>();
 
-        /// <summary>
-        /// Thread-safe: mark a column as selected (highlight on) and redraw. Called by
-        /// the WPF UI thread when a flyout becomes the selected popup again — i.e. a
-        /// window was unpinned back to flyout form (pinning had cleared the highlight,
-        /// so without this the open flyout would show no selected column and the next
-        /// click would tear down + reopen it instead of toggling it closed).
-        /// </summary>
-        public void RequestSelect(int column)
+        internal void SetDetailClickEnabled(OverlayDetailTarget target, bool enabled)
         {
-            if (OverlayHwnd != IntPtr.Zero)
-                WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_SELECT, new IntPtr(column), IntPtr.Zero);
+            if (target.Slot < 0 || _clickDisabledTargets.Contains(target) != enabled) return;
+            var updated = new HashSet<OverlayDetailTarget>(_clickDisabledTargets);
+            if (enabled) updated.Remove(target);
+            else updated.Add(target);
+            _clickDisabledTargets = updated;
         }
 
         /// <summary>UI thread: the Network detail panel just opened. Forwarded to
@@ -1276,11 +1290,10 @@ namespace deskmonitor
                 LogicalHeight = logicalHeight,
                 FloatingHeightDip = floating ? logicalHeight : 0f,
                 Dpi = dpi,
-                Hovered = -1,
+                Hovered = OverlayDetailTarget.None,
                 TrackingMouse = false,
                 Snapshot = initialSnapshot,
             };
-            state.Selected = -1;
             state.ToggleCallback = ToggleCallback;
             // 贴边隐藏: a home docked at an edge reopens already slid out (the creation
             // coords above are the hidden position); the tick's FloatingReposition keeps
@@ -1347,6 +1360,8 @@ namespace deskmonitor
             pluginIconFormat.Object.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             pluginIconFormat.Object.SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
             state.PluginIconFormat = pluginIconFormat;
+            state.BatteryRingIconFormat = CreateBatteryIconFormat(dwrite, 13f);
+            state.BatterySmallRingIconFormat = CreateBatteryIconFormat(dwrite, 11f);
 
             // === Step 6: the device pipeline (D3D11 → DXGI swap chain → D2D1 → DComp) ===
             // CreateDeviceResources is the SAME method the post-device-loss recovery runs
@@ -1603,7 +1618,7 @@ namespace deskmonitor
             // already runs edge-to-edge HORIZONTALLY (a group's left/right edges are the
             // window's) and stopped 4 DIP short top and bottom. The widget therefore draws
             // pad = 0: hover/selection/separators reach every edge. Row heights grow by the
-            // same 4 DIP; mid stays at LogicalHeight/2, still what HitTestSlot halves by.
+            // same 4 DIP; mid stays at LogicalHeight/2, still what HitTestDetail halves by.
             float pad = s.Floating ? 0f : 4f;
             float top = pad;
             float bottom = s.LogicalHeight - pad;
@@ -1644,8 +1659,9 @@ namespace deskmonitor
                 }, s.CardBrush);
             }
 
-            DrawMetricHighlight(ctx, s, layout, top, mid, bottom, s.Selected, s.HighlightBrush);
-            if (s.Hovered != s.Selected)
+            var selected = s.Selected?.Target ?? OverlayDetailTarget.None;
+            DrawMetricHighlight(ctx, s, layout, top, mid, bottom, selected, s.HighlightBrush);
+            if (!s.Hovered.Equals(selected))
                 DrawMetricHighlight(ctx, s, layout, top, mid, bottom, s.Hovered, s.HoverBrush);
 
             // Grid separators, framing each metric cell. 1px hairlines centred on the
@@ -1758,8 +1774,9 @@ namespace deskmonitor
                     },
                     s.CardBrush);
 
-            DrawMetricHighlight(ctx, s, layout, 0f, 0f, 0f, s.Selected, s.HighlightBrush);
-            if (s.Hovered != s.Selected)
+            var selected = s.Selected?.Target ?? OverlayDetailTarget.None;
+            DrawMetricHighlight(ctx, s, layout, 0f, 0f, 0f, selected, s.HighlightBrush);
+            if (!s.Hovered.Equals(selected))
                 DrawMetricHighlight(ctx, s, layout, 0f, 0f, 0f, s.Hovered, s.HoverBrush);
 
             // Hairlines on every row boundary and between columns — except INSIDE a
@@ -1870,13 +1887,19 @@ namespace deskmonitor
         // DrawStripLines owns the label/value split and the padding around it. The position
         // core (DrawStripPosBlock) also serves slot 3's 温度-only row (温度 swaps the
         // utilization row; 两者 draws the combined block below instead).
+        private static bool TryDetailRect(OverlayLayout layout, float top, float mid, float bottom,
+            OverlayDetailTarget target, out D2D_RECT_F rect) => target.Slot < FirstPluginSlot
+                ? TrySlotRect(layout, top, mid, bottom, target.Slot, out rect)
+                : TryPosRect(layout, top, mid, bottom, layout.PositionOf(target), out rect);
+
         private static void DrawMetricHighlight(IComObject<ID2D1DeviceContext> ctx, RenderState s, OverlayLayout layout,
-            float top, float mid, float bottom, int slot, IComObject<ID2D1Brush> brush)
+            float top, float mid, float bottom, OverlayDetailTarget target, IComObject<ID2D1Brush> brush)
         {
+            int slot = target.Slot;
             if (slot < 0 || brush == null) return;
-            if (slot < FirstPluginSlot)
+            if (slot < FirstPluginSlot || layout.PluginGeometry.SectionFor(slot)?.BatteryOptions != null)
             {
-                if (TrySlotRect(layout, top, mid, bottom, slot, out var rect))
+                if (TryDetailRect(layout, top, mid, bottom, target, out var rect))
                     FillMetricHighlight(ctx, rect, brush, s.Floating);
                 return;
             }
@@ -1897,25 +1920,23 @@ namespace deskmonitor
         private static void DrawPluginRows(IComObject<ID2D1DeviceContext> ctx, RenderState s, OverlayLayout layout,
             float top, float mid, float bottom)
         {
-            int lastSlot = -1, index = 0;
-            PluginSection section = null;
             for (int pos = 0; pos < layout.Count; pos++)
             {
                 int slot = layout.SlotAt(pos);
                 if (slot < FirstPluginSlot || !TryPosRect(layout, top, mid, bottom, pos, out var rect)) continue;
-                if (slot != lastSlot)
-                {
-                    section = s.Snapshot.Plugins.SectionFor(slot);
-                    lastSlot = slot;
-                    index = 0;
-                }
-                if (section == null || index >= section.OverlayRows) continue;
+                var section = s.Snapshot.Plugins.SectionFor(slot);
+                int rowIndex = layout.PluginRows[pos];
+                if (section == null || rowIndex >= section.OverlayRows) continue;
                 var readings = section.TaskbarRows;
-                bool overflow = readings.Count > section.OverlayRows && index == section.OverlayRows - 1;
-                var reading = readings[index];
+                bool overflow = rowIndex == section.OverflowRow;
+                var reading = readings[rowIndex];
+                if (section.UsesBatteryRing(rowIndex))
+                {
+                    DrawBatteryRing(ctx, s, rect, reading, section.BatteryOptions);
+                    continue;
+                }
                 string icon = overflow ? "\uEA6C" : reading.Glyph;
-                string value = overflow ? $"+{readings.Count - index}" : reading.TaskbarValue;
-                index++;
+                string value = overflow ? $"+{readings.Count - rowIndex}" : reading.TaskbarValue;
                 if (layout.TwoLine)
                 {
                     float pad = StripBlockPad(layout.Compact);
@@ -2118,17 +2139,29 @@ namespace deskmonitor
             if (snapshot != null)
             {
                 s.Snapshot = snapshot;
-                if (!ReferenceEquals(snapshot.Plugins, s.Owner._pluginGeometry)
-                    && !snapshot.Plugins.HasSameGeometry(s.Owner._pluginGeometry))
+                if (!ReferenceEquals(snapshot.Plugins, s.Owner._pluginGeometry))
                 {
+                    bool resized = !snapshot.Plugins.HasSameGeometry(s.Owner._pluginGeometry);
                     s.Owner._pluginGeometry = snapshot.Plugins;
-                    if (s.Selected >= FirstPluginSlot && snapshot.Plugins.RowCount(s.Selected) == 0) s.Selected = -1;
-                    if (s.Hovered >= FirstPluginSlot && snapshot.Plugins.RowCount(s.Hovered) == 0) s.Hovered = -1;
-                    ResizeForLayout(s.Owner.OverlayHwnd, s);
+                    if (s.Selected != null && !IsDetailVisible(snapshot.Plugins, s.Selected.Target)) s.Selected = null;
+                    if (!IsDetailVisible(snapshot.Plugins, s.Hovered)) s.Hovered = OverlayDetailTarget.None;
+                    if (resized) ResizeForLayout(s.Owner.OverlayHwnd, s);
                 }
             }
             CrashTrace.NoteStep("绘制阶段");
             Draw(s);
+        }
+
+        private static bool IsDetailVisible(PluginSnapshot plugins, OverlayDetailTarget target)
+        {
+            if (target.Slot < FirstPluginSlot) return target.Slot >= 0;
+            var section = plugins.SectionFor(target.Slot);
+            if (section == null || section.OverlayRows == 0) return false;
+            if (target.IsOverflow) return section.OverflowRow >= 0;
+            if (target.DeviceId == null) return true;
+            for (int row = 0; row < section.OverlayRows; row++)
+                if (StringComparer.OrdinalIgnoreCase.Equals(target.DeviceId, section.OverlayDeviceId(row))) return true;
+            return false;
         }
 
         // --------------------------------------------------------------------
@@ -2255,6 +2288,8 @@ namespace deskmonitor
             s.HighlightBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { r = 0f, g = 0f, b = 0f, a = 0.15f });
             s.HoverBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { r = 0f, g = 0f, b = 0f, a = 0.07f });
             s.SeparatorBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { r = 0f, g = 0f, b = 0f, a = 0.12f });
+            s.BatteryTrackBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { a = 0.24f });
+            s.BatteryColorBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { a = 1f });
             // 悬浮模式's card fill — the widget's own background. The Win11 taskbar form never
             // draws it (its surface IS the taskbar); the 经典任务栏(Win10) form draws it as the
             // opaque backdrop (the 残影 cure — DrawHorizontal). Created black like the rest
@@ -2321,6 +2356,10 @@ namespace deskmonitor
             s.HoverBrush = null;
             s.SeparatorBrush?.Dispose();
             s.SeparatorBrush = null;
+            s.BatteryTrackBrush?.Dispose();
+            s.BatteryTrackBrush = null;
+            s.BatteryColorBrush?.Dispose();
+            s.BatteryColorBrush = null;
             s.CardBrush?.Dispose();
             s.CardBrush = null;
             s.CardBorderBrush?.Dispose();
@@ -2344,6 +2383,8 @@ namespace deskmonitor
         private static void ReleaseTextResources(RenderState s)
         {
             ReleaseCom(ref s.PluginIconFormat);
+            ReleaseCom(ref s.BatteryRingIconFormat);
+            ReleaseCom(ref s.BatterySmallRingIconFormat);
             ReleaseCom(ref s.StripValueFormat);
             ReleaseCom(ref s.StripLabelFormat);
             ReleaseCom(ref s.NetFormat);
@@ -2880,6 +2921,7 @@ namespace deskmonitor
             SetBrushColor(s.HighlightBrush, c, 0.15f);
             SetBrushColor(s.HoverBrush, c, 0.07f);
             SetBrushColor(s.SeparatorBrush, c, 0.12f);
+            SetBrushColor(s.BatteryTrackBrush, c, 0.24f);
             // The card tint — the detail popup's material TINT RGB (0xF3F3F3 light /
             // 0x202020 dark, the shared constants), alpha = k itself (see above). It is the
             // 悬浮模式 card fill AND the 经典任务栏 form's opaque backdrop (the 残影 cure —
@@ -3222,7 +3264,7 @@ namespace deskmonitor
         /// leaves the mouse on the widget; the eventual WM_MOUSELEAVE owns that case).</summary>
         private static void TryRehideFloat(IntPtr hwnd, RenderState s)
         {
-            if (s.FloatDockEdge == 0 || !s.FloatPeekOpen || s.FloatPressed || s.Selected >= 0) return;
+            if (s.FloatDockEdge == 0 || !s.FloatPeekOpen || s.FloatPressed || s.Selected != null) return;
             if (CursorOnFloat(hwnd, s)) return;
             Logger.Info("悬浮模式：贴边隐藏——detail 关闭且鼠标已移开，收起");
             SlideFloatHidden(hwnd, s);
@@ -4432,8 +4474,8 @@ namespace deskmonitor
                         int lp = lParam.ToInt32();
                         short x = (short)(lp & 0xFFFF);
                         short y = (short)((lp >> 16) & 0xFFFF);
-                        int hov = HitTestSlot(s, x, y);
-                        if (s.Hovered != hov)
+                        var hov = HitTestDetail(s, x, y);
+                        if (!s.Hovered.Equals(hov))
                         {
                             s.Hovered = hov;
                             Draw(s);
@@ -4496,9 +4538,9 @@ namespace deskmonitor
                     if (s != null)
                     {
                         s.TrackingMouse = false;
-                        if (s.Hovered != -1)
+                        if (s.Hovered.Slot >= 0)
                         {
-                            s.Hovered = -1;
+                            s.Hovered = OverlayDetailTarget.None;
                             Draw(s);
                         }
                         // 贴边隐藏: a genuinely departed cursor slides a peeked widget back out.
@@ -4509,7 +4551,7 @@ namespace deskmonitor
                         if (s.Floating)
                         {
                             s.FloatPeekArmed = true;
-                            if (s.FloatDockEdge != 0 && s.FloatPeekOpen && !s.FloatPressed && s.Selected < 0
+                            if (s.FloatDockEdge != 0 && s.FloatPeekOpen && !s.FloatPressed && s.Selected == null
                                 && !CursorOnFloat(hwnd, s))
                             {
                                 Logger.Info("悬浮模式：贴边隐藏——鼠标移开，收起");
@@ -4605,27 +4647,27 @@ namespace deskmonitor
                         int lp = lParam.ToInt32();
                         short x = (short)(lp & 0xFFFF);
                         short y = (short)((lp >> 16) & 0xFFFF);
-                        int clicked = HitTestSlot(s, x, y);
+                        var clicked = HitTestDetail(s, x, y);
 
                         // A slot whose window is pinned is press-disabled (hover still
                         // works) — the pinned window owns it until unpinned or closed.
                         // Same for a slot whose sampling is off (设置 → 采样): it is
                         // hidden and has no data, so a press must do nothing. (Hit-test
                         // already never returns hidden slots; this is the second line.)
-                        if (clicked >= 0 && (!IsSlotEnabled(s.Owner._samplingEnabledMask, clicked)
-                            || s.Owner._clickDisabledSlots.Contains(clicked)))
+                        if (clicked.Slot >= 0 && (!IsSlotEnabled(s.Owner._samplingEnabledMask, clicked.Slot)
+                            || s.Owner._clickDisabledTargets.Contains(clicked)))
                             return IntPtr.Zero;
 
-                        // Toggle: clicking the active column deselects (closes popup).
-                        int newSel = (s.Selected == clicked) ? -1 : clicked;
-                        s.Selected = newSel;
+                        // Toggle only the exact detail that is already open.
+                        s.Selected = clicked.Slot < 0 || s.Selected?.Target.Equals(clicked) == true
+                            ? null : new OverlayDetailSelection(clicked);
                         Draw(s);
 
                         // The click made our process the last-input owner; release the
                         // foreground lock so the WPF popup (same process) can activate.
                         WindowInterop.AllowSetForegroundWindow(WindowInterop.ASFW_ANY);
 
-                        s.ToggleCallback?.Invoke(newSel);
+                        s.ToggleCallback?.Invoke(s.Selected);
                     }
                     return IntPtr.Zero;
                 }
@@ -4638,12 +4680,11 @@ namespace deskmonitor
 
                 case WindowInterop.WM_APP_DESELECT:
                 {
-                    // UI thread asked us to clear the highlight for a specific column
-                    // (its popup closed) — ignore it if the selection has since moved on.
                     var s = StateOf(hwnd);
-                    if (s != null && s.Selected == wParam.ToInt32())
+                    if (s != null && s.Owner._detailRequests.TryRemove(wParam.ToInt32(), out var selection)
+                        && ReferenceEquals(s.Selected, selection))
                     {
-                        s.Selected = -1;
+                        s.Selected = null;
                         Draw(s);
                         // 贴边隐藏: that flyout is what kept the peek open (WM_MOUSELEAVE is
                         // suppressed while a column is selected) — go back in if the cursor
@@ -4655,13 +4696,13 @@ namespace deskmonitor
 
                 case WindowInterop.WM_APP_SELECT:
                 {
-                    // UI thread marked a column selected (its window became a flyout
-                    // again after unpinning) — force the highlight to that column.
+                    // The window became a flyout again after unpinning.
                     var s = StateOf(hwnd);
-                    int col = wParam.ToInt32();
-                    if (s != null && col >= 0 && s.Selected != col)
+                    if (s != null && s.Owner._detailRequests.TryRemove(wParam.ToInt32(), out var selection)
+                        && IsSlotEnabled(s.Owner._samplingEnabledMask, selection.Target.Slot)
+                        && IsDetailVisible(s.Owner._pluginGeometry, selection.Target))
                     {
-                        s.Selected = col;
+                        s.Selected = selection;
                         Draw(s);
                     }
                     return IntPtr.Zero;
@@ -4834,8 +4875,8 @@ namespace deskmonitor
                         // closing the column's windows already deselected via RequestDeselect
                         // — belt-and-braces for the race).
                         int mask = s.Owner._samplingEnabledMask;
-                        if (s.Selected >= 0 && !IsSlotEnabled(mask, s.Selected)) s.Selected = -1;
-                        if (s.Hovered >= 0 && !IsSlotEnabled(mask, s.Hovered)) s.Hovered = -1;
+                        if (s.Selected != null && !IsSlotEnabled(mask, s.Selected.Target.Slot)) s.Selected = null;
+                        if (s.Hovered.Slot >= 0 && !IsSlotEnabled(mask, s.Hovered.Slot)) s.Hovered = OverlayDetailTarget.None;
                         ResizeForLayout(hwnd, s);
                         DrawPublishedSnapshot(s);
                     }
@@ -5042,6 +5083,7 @@ namespace deskmonitor
             if (dying == null || dying.TeardownRan) return;
             dying.TeardownRan = true;
             dying.Owner.OverlayHwnd = IntPtr.Zero;
+            dying.Owner._detailRequests.Clear();
             // Classical path: give the task-buttons band its size back BEFORE we
             // disappear (RestoreMinWindow) — nothing else re-expands it promptly.
             // Explorer-restart: the band is already dead, IsWindow skips it.
@@ -5158,13 +5200,13 @@ namespace deskmonitor
         // packed cell maps to its slot (either line of a two-line block clicks the
         // metric), 网络's ↑/↓ pair is one slot, and an empty cell (a ragged column's
         // trailing hole) hits nothing.
-        private static int HitTestSlot(RenderState s, int x, int y)
+        private static OverlayDetailTarget HitTestDetail(RenderState s, int x, int y)
         {
             var layout = ComputeLayout(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, s.Vertical,
                 s.AvailWidthDip, s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry);
             if (layout.Vertical)
             {
-                if (x < 0 || y < 0) return -1;
+                if (x < 0 || y < 0) return OverlayDetailTarget.None;
                 float xDip = x * (float)USER_DEFAULT_SCREEN_DPI / s.Dpi;
                 float yDip = y * (float)USER_DEFAULT_SCREEN_DPI / s.Dpi;
                 for (int pos = 0; pos < layout.Count; pos++)
@@ -5173,9 +5215,9 @@ namespace deskmonitor
                     if (slot < 0) continue;
                     if (!VerticalPosRect(layout, pos, out float left, out float top, out float right, out float bottom))
                         continue;
-                    if (xDip >= left && xDip < right && yDip >= top && yDip < bottom) return slot;
+                    if (xDip >= left && xDip < right && yDip >= top && yDip < bottom) return layout.DetailAt(pos);
                 }
-                return -1;
+                return OverlayDetailTarget.None;
             }
             for (int g = 0; g < layout.Groups; g++)
             {
@@ -5185,9 +5227,9 @@ namespace deskmonitor
                 if (x < left || x >= right) continue;
 
                 int midPhys = s.PhysicalHeight / 2;
-                return layout.SlotAt(g * 2 + (y < midPhys ? 0 : 1));
+                return layout.DetailAt(g * 2 + (y < midPhys ? 0 : 1));
             }
-            return -1;
+            return OverlayDetailTarget.None;
         }
 
         /// <summary>Holds the DirectX resources and mutable UI state for one window.</summary>
@@ -5221,12 +5263,16 @@ namespace deskmonitor
             public IComObject<IDWriteTextFormat> NetFormat;   // flush-right (TRAILING), for the net rates
             public IComObject<IDWriteTextFormat> StripLabelFormat;   // vertical two-line form: 11px, CENTRED
             public IComObject<IDWriteTextFormat> PluginIconFormat;
+            public IComObject<IDWriteTextFormat> BatteryRingIconFormat;
+            public IComObject<IDWriteTextFormat> BatterySmallRingIconFormat;
             public IComObject<IDWriteTextFormat> StripValueFormat;   // vertical two-line form: 13px, CENTRED
             public IComObject<ID2D1Brush> TextBrush;
             public IComObject<ID2D1Brush> LabelBrush;   // dimmed TextBrush for metric labels / ↑↓
             public IComObject<ID2D1Brush> HighlightBrush;
             public IComObject<ID2D1Brush> HoverBrush;
             public IComObject<ID2D1Brush> SeparatorBrush;
+            public IComObject<ID2D1Brush> BatteryTrackBrush;
+            public IComObject<ID2D1Brush> BatteryColorBrush;
             // 悬浮模式's card fill AND the 经典任务栏 form's opaque backdrop (the 残影 cure —
             // DrawHorizontal/DrawVertical) — see ApplyTaskbarTheme.
             public IComObject<ID2D1Brush> CardBrush;
@@ -5296,11 +5342,11 @@ namespace deskmonitor
             public bool TeardownRan;        // TeardownOverlay's once-guard (WM_DESTROY / bare WM_NCDESTROY — gotchas §43)
             public float LogicalHeight;
             public uint Dpi;
-            public int Hovered;
+            public OverlayDetailTarget Hovered;
             public bool TrackingMouse;
-            public int Selected;
+            public OverlayDetailSelection Selected;
             public bool LightTaskbar;   // taskbar theme the brushes are currently tinted for
-            public Action<int> ToggleCallback;
+            public Action<OverlayDetailSelection> ToggleCallback;
             public Action RightClickRequested;
             public TaskbarWindow Owner;
             public SystemSnapshot Snapshot;

@@ -138,10 +138,11 @@ Settings card behavior: the switch reports immediately; the two TextBoxes report
 **测试连接** is a separate one-shot `GET /version` probe on `Task.Run` (never the UI
 thread). Full design: [`gotchas.md` §31](gotchas.md#31-clashmihomo-代理流量).
 
-## 8. 上游更新检测
+## 8. DeskMonitor 更新
 
-DeskMonitor ships as an independent build. The upstream update implementation is retained as
-reference and is inactive in this host.
+设置 → 关于 saves `updateCheckEnabled` (null enables the startup check). The manual
+check also works with the startup check off. 不再提醒 saves `ignoredUpdateVersion` for
+that exact release. See [gotchas §33](gotchas.md#33-更新检测) for the installer handoff.
 
 ## 9. 悬浮模式 — `FloatingMode` + home + topmost/out-of-bounds/edge/fullscreen/opacity
 
@@ -277,6 +278,17 @@ in that plugin's `hiddenRows` list. The next sampling tick reapplies the prefere
 current readings without waiting for another plugin process. The taskbar and floating widget use
 the visible rows to calculate layout. Details retain every reading.
 
+外设电量 also saves `rowOrder` and `battery` under its plugin ID. The latter holds the poll interval,
+history, level bar, `taskbarStyle`, reminder switches and device preferences. The taskbar and floating
+widget read the style from the shared snapshot. Ring-only horizontal groups and ring rows in the
+two-line side strip use a smaller pitch. Drawing and hit testing share that layout.
+Manual refresh advances a runtime
+counter, making the same poll due after any in-flight request. The battery worker stores up to 30
+days of fresh samples in `peripheral-battery-history.json` next to the host. Turning history off
+pauses recording and hides the chart. Existing samples remain available when it is re-enabled.
+The panel lists recorded devices after the currently detected devices, with their last reading time.
+Taskbar layout and reminders continue to use the device reports from the collector.
+
 ## 15. 强调色 — `AccentColor` (null = system)
 
 The appearance swatches save a color preset identifier. The system swatch and hex caption
@@ -285,12 +297,6 @@ read `ColorsHelper.SystemAccentColor` even while an app preset is selected. App 
 follows the Windows accent. iNKORE updates the control brushes. App observes
 `ThemeManager.ActualAccentColorProperty` to refresh the palette of open metric details
 when the effective accent changes. The About waveform uses the shared accent brush.
-
-## 16. 设置导航宽度 — `SettingsPaneWidth` (null = 220 DIP)
-
-The handle on the expanded navigation pane updates `NavigationView.OpenPaneLength`
-within 160–420 DIP. Settings saves a drag on completion or after a left/right key press.
-Compact and minimal layouts use NavigationView's usual adaptive behavior.
 
 ## Not in settings.yaml at all
 

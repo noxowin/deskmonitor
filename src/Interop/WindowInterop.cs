@@ -144,9 +144,9 @@ namespace deskmonitor
 
         // App-defined messages posted between threads (UI ↔ taskbar overlay).
         public const uint WM_APP = 0x8000;
-        // UI → taskbar: clear the selected-column highlight (detail window hid).
+        // UI → taskbar: clear the detail highlight for the closing or pinned flyout.
         public const uint WM_APP_DESELECT = WM_APP + 1;
-        // UI → taskbar: set the selected-column highlight (a flyout became selected
+        // UI → taskbar: restore the detail highlight (a flyout became selected
         // again — e.g. its window was unpinned back to flyout form).
         public const uint WM_APP_SELECT = WM_APP + 2;
         // UI → taskbar: the placement settings changed (left/right side, anchor) —

@@ -33,7 +33,7 @@ namespace deskmonitor
         private TaskbarOverlayManager _taskbars;
         // The transient (unpinned) flyout — at most one; torn down on every toggle.
         private DetailWindow _detail;
-        // Pinned windows — one per column at most; survive focus loss and coexist with
+        // Pinned windows — one per detail target at most; survive focus loss and coexist with
         // the transient flyout. All open windows get every snapshot push (one per tick).
         private readonly List<DetailWindow> _pinned = new List<DetailWindow>();
 
@@ -141,6 +141,7 @@ namespace deskmonitor
 
             if (ShouldShowStartupGuide()) ShowStartupGuide();
             StartTaskbar();
+            Dispatcher.BeginInvoke(new Action(() => UpdateChecker.CheckOnce(_config, TrySaveConfig)));
             if (_alreadyRunningPending)
             {
                 Dispatcher.BeginInvoke(new Action(ShowAlreadyRunning),
@@ -362,8 +363,8 @@ namespace deskmonitor
         private void StartTaskbar()
         {
             _taskbars = new TaskbarOverlayManager(_sampling);
-            _taskbars.ToggleCallback = (source, column) =>
-                Dispatcher.BeginInvoke(new Action(() => ToggleDetail(source, column)));
+            _taskbars.ToggleCallback = (source, selection) =>
+                Dispatcher.BeginInvoke(new Action(() => ToggleDetail(source, selection)));
             _taskbars.RightClickRequested = () =>
                 Dispatcher.BeginInvoke(new Action(ShowTaskbarMenu));
             _taskbars.AnchorRemoved = OnAnchorRemoved;
@@ -415,27 +416,34 @@ namespace deskmonitor
             _detail?.Refresh();
             foreach (var w in _pinned) w.Refresh();
             _settings?.RefreshAbout();   // the About page's live waveform (no-op unless showing)
-            _settings?.RefreshPluginStatus(_sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty);
+            var plugins = _sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty;
+            _settings?.RefreshPluginStatus(plugins);
+            var battery = plugins.Sections.FirstOrDefault(section => section.Id == PeripheralBatteryOptions.PluginId)?.BatteryReport;
+            if (battery != null && !ReferenceEquals(battery, _lastBatteryReport))
+            {
+                _lastBatteryReport = battery;
+                if (battery.Notices.Count != 0) (_batteryNotices ??= new BatteryNotices()).Show(battery.Notices);
+            }
         }
 
-        /// <summary>UI-thread handler for a taskbar column toggle.</summary>
-        private void ToggleDetail(TaskbarWindow source, int column)
+        /// <summary>UI-thread handler for a taskbar detail toggle.</summary>
+        private void ToggleDetail(TaskbarWindow source, OverlayDetailSelection selection)
         {
             if (source == null || !_taskbars.Contains(source)) return;
             CloseDetail();
-            if (column < 0) return;
+            if (selection == null) return;
 
-            var existing = _pinned.Find(w => w.Column == column);
+            var existing = _pinned.Find(w => w.Target.Equals(selection.Target));
             if (existing != null)
             {
-                source.RequestDeselect(column);
+                source.RequestDeselect(selection);
                 existing.Activate();
                 var existingHwnd = new WindowInteropHelper(existing).Handle;
                 if (existingHwnd != IntPtr.Zero) WindowInterop.SetForegroundWindow(existingHwnd);
                 return;
             }
 
-            _detail = new DetailWindow(source, _sampling, ChangePluginRowVisibility);
+            _detail = new DetailWindow(source, _sampling, ChangePluginRowVisibility, CreateBatteryPanelActions());
             _detail.PinStateChanged += OnDetailPinStateChanged;
             _detail.SizeChanged += (s, e) => ScheduleDetailKeepOut();
             _detail.LocationChanged += (s, e) => ScheduleDetailKeepOut();
@@ -444,11 +452,11 @@ namespace deskmonitor
                 var w = (DetailWindow)s;
                 if (ReferenceEquals(_detail, w)) _detail = null;
                 _pinned.Remove(w);
-                _taskbars.SetColumnClickEnabled(w.Column, true);
+                _taskbars.SetDetailClickEnabled(w.Target, true);
                 ScheduleDetailKeepOut();
                 ScheduleIdleTrim();
             };
-            _detail.ShowColumn(column);
+            _detail.ShowColumn(selection);
             ScheduleDetailKeepOut();
         }
 
@@ -461,22 +469,21 @@ namespace deskmonitor
         // A window that pins itself leaves the transient slot (so a new popup may open
         // alongside it); unpinning makes it the transient popup again. Unpinning can only
         // be clicked while that window has focus, which guarantees the transient slot is
-        // empty by then (any focus shift closes a transient flyout). While a window is
-        // pinned its overlay column is press-disabled (hover retained) — the pinned
-        // window owns the column until it is unpinned or closed.
+        // empty by then (any focus shift closes a transient flyout). A pinned target
+        // retains hover and suppresses presses until it is unpinned or closed.
         private void OnDetailPinStateChanged(DetailWindow w, bool pinned)
         {
             if (pinned)
             {
                 if (ReferenceEquals(_detail, w)) _detail = null;
                 if (!_pinned.Contains(w)) _pinned.Add(w);
-                _taskbars.SetColumnClickEnabled(w.Column, false);
+                _taskbars.SetDetailClickEnabled(w.Target, false);
             }
             else
             {
                 _pinned.Remove(w);
                 _detail = w;
-                _taskbars.SetColumnClickEnabled(w.Column, true);
+                _taskbars.SetDetailClickEnabled(w.Target, true);
             }
             // Pin/unpin moves the window (the band grows out of the top; unpin restores the
             // pre-pin spot) — a different keep-out for the floating widget either way.
@@ -746,7 +753,6 @@ namespace deskmonitor
                 SupportsSnapToStart(displays, _config.TaskbarDisplays), displays, _config.TaskbarDisplays, OnTaskbarDisplaysChanged,
                 StartupTask.IsEnabled(), OnAutoStartChanged,
                 ThemeIndexOf(_config.Theme), OnThemeChanged, _config.AccentColor, OnAccentChanged,
-                _config.SettingsPaneWidth, OnSettingsPaneWidthChanged,
                 _config.CompactLayout == true, OnCompactLayoutChanged,
                 _config.ShowSeparators != false, OnShowSeparatorsChanged,
                 _pluginOrder.Resolve(_config.DisplayOrder, _config.ItemOrder),
@@ -777,6 +783,11 @@ namespace deskmonitor
                 EnumerateNetAdapters(), OnNetAdapterChanged,
                 _config.PublicIpEnabled != false, OnPublicIpLookupChanged,
                 _config.ClashEnabled != false, _config.ClashApiAddress, _config.ClashApiSecret, OnClashApiChanged,
+                _config.UpdateCheckEnabled != false, on =>
+                {
+                    _config.UpdateCheckEnabled = on ? (bool?)null : false;
+                    TrySaveConfig();
+                }, owner => UpdateChecker.CheckNow(_config, TrySaveConfig, owner),
                 // The About page's live waveform reads the same latest snapshot.
                 () => _sampling.LatestSnapshot);
             _settings.Closed += (s, e) =>
@@ -992,17 +1003,10 @@ namespace deskmonitor
         {
             _detail?.ApplyTheme();
             foreach (var window in _pinned) window.ApplyTheme();
+            _settings?.RefreshPluginTheme();
         }
 
         private void ApplyAccentSetting() => ThemeManager.Current.AccentColor = AccentPalette.PresetColor(_config.AccentColor);
-
-        private void OnSettingsPaneWidthChanged(int width)
-        {
-            int? saved = width == SettingsWindow.DefaultPaneWidth ? (int?)null : width;
-            if (_config.SettingsPaneWidth == saved) return;
-            _config.SettingsPaneWidth = saved;
-            TrySaveConfig();
-        }
 
         // 采样间隔 combo: persist (1000ms stays implicit in the yaml) and re-arm the
         // taskbar overlay's timer.
@@ -1158,8 +1162,6 @@ namespace deskmonitor
             _taskbars.SetPublicIpLookup(on);
         }
 
-        // ---------- 设置 → 通用: 检查更新 / 更新源 ----------
-
         private static int SamplingMaskOf(AppSettings c)
         {
             int mask = 0;
@@ -1198,6 +1200,9 @@ namespace deskmonitor
             new PluginCatalog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "plugins"));
         private readonly PluginDisplayOrder _pluginOrder = new PluginDisplayOrder();
         private PluginFolderWatcher _pluginWatcher;
+        private int _batteryRefreshVersion;
+        private BatteryReport _lastBatteryReport;
+        private BatteryNotices _batteryNotices;
 
         private void StartPluginWatcher()
         {
@@ -1233,7 +1238,8 @@ namespace deskmonitor
                     var saved = preferences.Find(item => item?.Id == plugin.Manifest.Id);
                     return (saved?.Enabled ?? plugin.SingleFile)
                         ? new PluginActivation(plugin, plugin.Manifest.InputFileName != null ? saved?.InputFile : null,
-                            _pluginOrder.SlotFor(plugin), saved?.HiddenRows) : null;
+                            _pluginOrder.SlotFor(plugin), saved,
+                            plugin.Manifest.Id == PeripheralBatteryOptions.PluginId ? _batteryRefreshVersion : 0) : null;
                 }).Where(plugin => plugin != null).ToArray();
                 _sampling.SetPlugins(enabled);
                 bool WasDisabled(int slot) => slot >= TaskbarWindow.FirstPluginSlot
@@ -1257,12 +1263,66 @@ namespace deskmonitor
                 {
                     TrySaveConfig();
                     ApplyPluginSettings();
-                }, ChangePluginRowVisibility);
+                }, ChangePluginRowVisibility, CreateBatteryPanelActions());
+        }
+
+        private BatteryPanelActions CreateBatteryPanelActions() => new BatteryPanelActions
+        {
+            Refresh = RefreshBattery, Reorder = ChangeBatteryOrder,
+            SetDevice = ChangeBatteryDevice, ClearHistory = ClearBatteryHistory,
+        };
+
+        private void RefreshBattery()
+        {
+            unchecked { _batteryRefreshVersion++; }
+            ApplyPluginSettings();
+        }
+
+        private void ClearBatteryHistory(string id)
+        {
+            PluginSampler.RequestBatteryHistoryClear(id);
+            RefreshBattery();
+        }
+
+        private void ChangeBatteryOrder(string[] order)
+        {
+            var preference = GetPluginPreference(PeripheralBatteryOptions.PluginId);
+            // Keep the places of disconnected devices when changing the order of the visible ones.
+            var remaining = new Queue<string>(order);
+            var present = new HashSet<string>(order, StringComparer.OrdinalIgnoreCase);
+            preference.RowOrder = (preference.RowOrder ?? new List<string>()).Where(id => !string.IsNullOrEmpty(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Select(id => present.Contains(id) ? remaining.Dequeue() : id)
+                .Concat(remaining).ToList();
+            TrySaveConfig();
+            ApplyPluginSettings();
+        }
+
+        private void ChangeBatteryDevice(string id, BatteryDevicePreference device)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            var preference = GetPluginPreference(PeripheralBatteryOptions.PluginId);
+            var battery = preference.Battery ?? (preference.Battery = new PeripheralBatteryOptions());
+            var devices = battery.Copy().Devices;
+            if (string.IsNullOrEmpty(device.Alias) && device.LowThreshold == 0) devices.Remove(id);
+            else devices[id] = device;
+            battery.Devices = devices.Count == 0 ? null : devices;
+            TrySaveConfig();
+            ApplyPluginSettings();
         }
 
         private void ChangePluginRowVisibility(string pluginId, string rowId, bool visible)
         {
             if (string.IsNullOrEmpty(rowId)) return;
+            var preference = GetPluginPreference(pluginId);
+            var hidden = new HashSet<string>(preference.HiddenRows ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            if (!(visible ? hidden.Remove(rowId) : hidden.Add(rowId))) return;
+            preference.HiddenRows = hidden.Count == 0 ? null : hidden.ToList();
+            TrySaveConfig();
+            ApplyPluginSettings();
+        }
+
+        private PluginPreference GetPluginPreference(string pluginId)
+        {
             var preferences = _config.Plugins ?? (_config.Plugins = new List<PluginPreference>());
             var preference = preferences.Find(item => item?.Id == pluginId);
             if (preference == null)
@@ -1270,11 +1330,7 @@ namespace deskmonitor
                 preference = new PluginPreference { Id = pluginId, Enabled = true };
                 preferences.Add(preference);
             }
-            var hidden = new HashSet<string>(preference.HiddenRows ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-            if (!(visible ? hidden.Remove(rowId) : hidden.Add(rowId))) return;
-            preference.HiddenRows = hidden.Count == 0 ? null : hidden.ToList();
-            TrySaveConfig();
-            ApplyPluginSettings();
+            return preference;
         }
 
         private void EnsureTaskbarMenu()

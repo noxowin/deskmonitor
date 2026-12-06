@@ -528,42 +528,15 @@ locals. `SetTarget(null)` alone drops only the context's reference.
 
 ## 33. 更新检测
 
-*`src/UpdateChecker.cs`, `src/VersionInfo.cs`*
+`src/OfficialReleases.cs` reads the GitHub release for DeskMonitor. The app compares the tag
+against the version baked from the csproj. The startup check retries one unreachable connection
+after five minutes and reads the live setting again. A manual check reports failures in the UI.
 
-DeskMonitor keeps the upstream update checker as a reference. In TaskMonitor,
-`UpdateChecker.CheckOnce` runs at startup and queues `UpdateAvailableDialog` on the UI thread.
-
-**版本号唯一来源 = csproj `<Version>`** (`VersionInfo.Current` reads the SDK-generated
-`AssemblyInformationalVersion`). The legacy checker supports two upstream sources:
-
-- `github` = anonymous `api.github.com/.../releases/latest` (must send a User-Agent or 403);
-- **`cnb` (default) = read the WEB layer's `/-/releases/latest` 307 redirect** (the
-  `Location` header carries `/-/releases/tag/<tag>` directly — the GitHub convention, a
-  single HEAD request, no HTML parsing; if the redirect disappears, fall back to scraping
-  the releases list page's tag links for the max version). The CNB OpenAPI is **anonymously
-  401** (every releases endpoint in the official swagger declares BearerAuth), so the API is
-  not an option.
-
-The system proxy applies (do NOT set `Proxy=null` the way ClashSampler does — the update check
-faces the public internet, and the user's proxy helps rather than hurts).
-
-**A first attempt that cannot REACH the host is retried once, 5 minutes later**
-(`RetryDelay` / `ScheduleRetry`: a one-shot `System.Threading.Timer`, never a sleeping pool
-thread). The logon launch happens before Wi-Fi/VPN/DHCP is up often enough that a transient
-miss would otherwise cost the whole session's prompt. The gate is `IsNetworkFailure` — the
-DNS/connect/timeout/TLS-handshake `WebExceptionStatus` family plus a nested
-`SocketException`/`IOException` — deliberately NOT an HTTP answer we cannot use (403 rate
-limit, 404, changed page structure): five minutes changes nothing about those, so
-`ProtocolError`/`TrustFailure` are not retried. Single-shot by construction: the retry passes
-`canRetry:false`, so a second failure is log-only until the next launch. The retry re-reads the
-LIVE config, so 检查更新 OFF during the window cancels it (off must mean zero traffic) and a
-源 switch is honored.
-
-`settings.yaml` keys: `updateCheckEnabled` (null=开), `updateSource` (null=cnb, only
-"github" is written), `ignoredUpdateVersion`. **"不再提醒" skips only that specific
-version** — a newer version still prompts. Three buttons: 立即更新 (opens the release page) /
-不再提醒 / 稍后. All exceptions are log-only, never fatal; a failed check is silent
-(`更新检测：… 连接失败，5 分钟后重试一次` / `… 读取失败（下次启动重试）` are the only traces).
+The release asset must match its published size and SHA-256, using the GitHub digest or
+the same release’s checksum file. The app installer also checks the managed assembly name and
+version. The elevated helper runs from an administrator-only staging folder and confirms readiness
+before the original app shuts down. It waits for the original process to exit, swaps the executable
+with a backup and then restarts the app. If the restart fails, it attempts to restore the backup.
 
 ## 34. net48's `Run.Text` is not a dependency property
 
@@ -1149,7 +1122,7 @@ Win11 族（26H2 的 设置 → 任务栏位置）。
   `floor(可用宽/70)`，有网络时 `1 + floor((可用宽-84)/70)`，上限 4 列（`GroupWidths`）。
   宽 = 列宽之和，高 = 最高列的行数 × 行高。可用宽由 `VerticalAvailWidth` 从
   `TaskbarBandCross`（工作区左边到显示器左边、与任务栏矩形相交的保留带）减去 2 DIP 呼吸边
-  算出，存在 `RenderState.AvailWidthDip`；`ComputeTargetSize`/`Draw`/`HitTestSlot`/UI 线程的
+  算出，存在 `RenderState.AvailWidthDip`；`ComputeTargetSize`/`Draw`/`HitTestDetail`/UI 线程的
   `ColumnCenterY` 全都**用这一个值**建同一个布局。**绝不能用窗口实际宽度反推**：69.9 DIP
   的带在 100% 下 ceil 成 70 DIP，正好跨过双行阈值，会画出窗口从未按之定尺寸的形态。物理
   尺寸仍用 `DpiScaleCeil` 向上取整，免得 125%/175% 下裁掉最后一列/行。
@@ -1186,7 +1159,7 @@ Win11 族（26H2 的 设置 → 任务栏位置）。
     原来的两个半块之间 8 DIP 无分隔线的间隔是各形态里唯一的 ↑/↓ 额外间隔）。双行条带由此
     按项目不等高（`StripPosH`/`StripPosTop` 取代 行号×RowH，贯穿 rect/命中/分隔线/总高）；
     紧凑档块间恒 2+2 DIP、默认档恒 4+4 DIP；普通双行块（CPU 等）保持跨度推导。它是 `ComputeLayout`
-    尾部的 `compact` 参数（贯穿 `ComputeTargetSize`/`Draw`/`HitTestSlot`/UI 线程访问器），
+    尾部的 `compact` 参数（贯穿 `ComputeTargetSize`/`Draw`/`HitTestDetail`/UI 线程访问器），
     翻转走 `WM_APP_SET_METRICS` 即时重设窗口。紧凑档的下限是 13px Segoe UI 的实测文字宽
     （最宽行「内存+100%」=57.7 DIP、最宽网速「1192.1 MB/s」≈71.3 DIP），取值与依据在
     `TaskbarWindow` 常量区注释里——低于下限标签与数值直接相撞（NO_WRAP 不截断）。
@@ -1281,7 +1254,7 @@ controller 一次发布，管理器逐 HWND 投递 `WM_APP_SNAPSHOT`，App 的�
   `Start()` 任意异常都必须 `AbortStart`：销毁半初始化 HWND、排干消息并释放文本/设备资源，
   不能留下持续重绘的空 context。
 - **详情分数据与锚点。** controller 提供快照/Wi-Fi，实际被点击的 overlay 负责定位、
-  select/deselect。pin 仍是每列全局一个，点击禁用广播并随全局 mask 应用到 NEW entries；
+  select/deselect。固定状态按 [详情目标](architecture.md#pinned-mode-invariants) 广播给所有覆盖层；
   移除锚点关闭 transient，pinned 脱离死锚点但继续收数据。
 - **坐标是虚拟桌面的，不是主屏原点的。** `CalcPosition` 的 screen-X 下界必须是目标
   `taskbarRect.left`，不能写死 0；左侧/上方显示器及悬浮 home 的负坐标都合法。悬浮模式

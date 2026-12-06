@@ -6,24 +6,54 @@ namespace deskmonitor
 {
     public sealed partial class PluginDetailView : UserControl, IDetailView
     {
-        private readonly int _slot;
+        private readonly OverlayDetailTarget _target;
+        private readonly Action<string, string, bool> _changeVisibility;
+        private readonly BatteryPanelActions _batteryActions;
+        private PeripheralBatteryView _battery;
+        private PluginSection _previous;
+        private bool _hasSnapshot;
 
-        internal PluginDetailView(int slot, Action<string, string, bool> changeVisibility)
+        internal PluginDetailView(OverlayDetailTarget target, Action<string, string, bool> changeVisibility, BatteryPanelActions batteryActions)
         {
-            _slot = slot;
+            _target = target;
+            _changeVisibility = changeVisibility;
+            _batteryActions = batteryActions;
             InitializeComponent();
             Readings.RowVisibilityChanged += changeVisibility;
         }
         public ContentControl PinSlot => PinSlotHost;
-        public void ApplyTheme(bool dark) { } // Brushes follow the live theme resources.
+        internal string DisplayTitle => TitleText.Text;
+        public void ApplyTheme(bool dark) => _battery?.ApplyTheme();
 
         void IDetailView.Refresh(SystemSnapshot snapshot)
         {
-            var section = snapshot.Plugins.SectionFor(_slot);
-            if (!Readings.Refresh(section)) return;
-            if (section != null) TitleText.Text = section.Name;
+            var section = snapshot.Plugins.SectionFor(_target.Slot);
+            if (_hasSnapshot && ReferenceEquals(section, _previous)) return;
+            _hasSnapshot = true;
+            _previous = section;
+            if (section?.BatteryOptions != null || _target.DeviceId != null || _target.IsOverflow || (_battery != null && section == null))
+            {
+                if (_battery == null)
+                {
+                    _battery = new PeripheralBatteryView();
+                    _battery.Attach(_batteryActions, _changeVisibility);
+                    _battery.ConfigureFlyout(_target.DeviceId);
+                    BatteryHost.Content = _battery;
+                }
+                ReadingsScroll.Visibility = Visibility.Collapsed;
+                BatteryHost.Visibility = Visibility.Visible;
+                _battery.Refresh(section);
+                TitleText.Text = _battery.FixedDeviceName ?? section?.Name ?? "外设电量";
+            }
+            else
+            {
+                BatteryHost.Visibility = Visibility.Collapsed;
+                ReadingsScroll.Visibility = Visibility.Visible;
+                Readings.Refresh(section);
+                if (section != null) TitleText.Text = section.Name;
+            }
             string status = section?.Status;
-            if (string.IsNullOrEmpty(status) && (section?.Rows.Count ?? 0) == 0) status = "暂无数据";
+            if (string.IsNullOrEmpty(status) && _target.DeviceId == null && (section?.DetailRows.Count ?? 0) == 0) status = "暂无数据";
             StatusText.Text = status;
             StatusText.Visibility = string.IsNullOrEmpty(status) ? Visibility.Collapsed : Visibility.Visible;
         }

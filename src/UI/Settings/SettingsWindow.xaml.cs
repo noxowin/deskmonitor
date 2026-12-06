@@ -18,7 +18,7 @@ namespace deskmonitor
     /// The settings window — a WinUI-look shell (iNKORE modern window style + Mica)
     /// whose left pane is an iNKORE NavigationView, one item per 类别 (Win11 Settings
     /// style; PaneDisplayMode Auto — labeled ≥1008 DIP, icon-compact 641–1007, minimal
-    /// hamburger below): 通用 (开机自启动 / 采样间隔 / 检查更新 / 更新源), 外观 (主题 / 靠左显示 — an
+    /// sidebar button below): 通用 (开机自启动 / 采样间隔), 外观 (主题 / 靠左显示 — an
     /// expander whose item is 靠左位置, or a plain card where that item does not exist,
     /// i.e. on the classical Win10 taskbar — plus 紧凑模式, 显示分割线, 项目顺序 (the shared
     /// taskbar/floating drag-to-reorder list), and 悬浮模式 with its five sub-cards), 采样项目 (one expander per metric, the toggle in
@@ -46,13 +46,9 @@ namespace deskmonitor
         private readonly Action<bool> _autoStartChanged;
         private readonly Action<int> _themeChanged;           // 0=跟随系统 1=浅色 2=深色
         private readonly Action<string> _accentChanged;
-        private readonly Action<int> _paneWidthChanged;
         private readonly SolidColorBrush _systemAccentBrush = new SolidColorBrush();
-        private double _paneDragStart;
-        private double _panePointerStart;
-        internal const int DefaultPaneWidth = 220;
-        private const int MinPaneWidth = 160;
-        private const int MaxPaneWidth = 420;
+        private readonly Func<Window, System.Threading.Tasks.Task> _checkUpdate;
+        private readonly Action<bool> _updateCheckChanged;
         private readonly Action<bool> _compactChanged;        // 紧凑模式 (the item pitch)
         private readonly Action<bool> _showSeparatorsChanged; // 显示分割线 (taskbar + floating)
         private readonly Action<IReadOnlyList<int>> _itemOrderChanged;
@@ -183,7 +179,6 @@ namespace deskmonitor
         /// <param name="updateCheckOn">Current 检查更新 state (yaml null = the on default).</param>
         /// <param name="updateCheckChanged">Reported with the requested on/off — takes
         /// effect on the next startup (the check runs once per launch).</param>
-        /// <param name="updateSourceIndex">0=CNB (yaml null, the default) 1=GitHub.</param>
         /// <param name="snapshotProvider">Reads TaskbarWindow's LatestSnapshot (App's
         /// lambda) — the About page's live CPU waveform.</param>
         // internal: the signature mentions internal sampler types — App (same assembly) is
@@ -195,7 +190,6 @@ namespace deskmonitor
             Action<IReadOnlyList<TaskbarDisplaySelection>> displaySelectionChanged,
             bool autoStartOn, Action<bool> autoStartChanged,
             int themeIndex, Action<int> themeChanged, string accent, Action<string> accentChanged,
-            int? paneWidth, Action<int> paneWidthChanged,
             bool compactLayout, Action<bool> compactLayoutChanged,
             bool showSeparators, Action<bool> showSeparatorsChanged,
             IReadOnlyList<int> itemOrder, IReadOnlyList<int> defaultItemOrder,
@@ -222,6 +216,7 @@ namespace deskmonitor
             bool publicIpLookupOn, Action<bool> publicIpLookupChanged,
             bool clashEnabled, string clashApiAddress, string clashApiSecret,
             Action<bool, string, string> clashApiChanged,
+            bool updateCheckOn, Action<bool> updateCheckChanged, Func<Window, System.Threading.Tasks.Task> checkUpdate,
             Func<SystemSnapshot> snapshotProvider)
         {
             InitializeComponent();
@@ -230,8 +225,9 @@ namespace deskmonitor
             _autoStartChanged = autoStartChanged;
             _themeChanged = themeChanged;
             _accentChanged = accentChanged;
-            _paneWidthChanged = paneWidthChanged;
-            NavView.OpenPaneLength = ClampPaneWidth(paneWidth ?? DefaultPaneWidth);
+            _checkUpdate = checkUpdate;
+            _updateCheckChanged = updateCheckChanged;
+            UpdateCheckSwitch.IsOn = updateCheckOn;
             _compactChanged = compactLayoutChanged;
             _showSeparatorsChanged = showSeparatorsChanged;
             _itemOrderChanged = itemOrderChanged;
@@ -865,38 +861,6 @@ namespace deskmonitor
             public Brush Brush { get; }
         }
 
-        internal static double ClampPaneWidth(double width) => Math.Max(MinPaneWidth, Math.Min(MaxPaneWidth, width));
-
-        private void PaneResize_DragStarted(object sender, DragStartedEventArgs e)
-        {
-            _paneDragStart = NavView.OpenPaneLength;
-            _panePointerStart = Mouse.GetPosition(NavView).X;
-        }
-
-        private void PaneResize_DragDelta(object sender, DragDeltaEventArgs e) =>
-            NavView.OpenPaneLength = ClampPaneWidth(_paneDragStart + Mouse.GetPosition(NavView).X - _panePointerStart);
-
-        private void PaneResize_DragCompleted(object sender, DragCompletedEventArgs e)
-        {
-            if (e.Canceled) NavView.OpenPaneLength = _paneDragStart;
-            else SavePaneWidth();
-        }
-
-        private void PaneResize_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key != Key.Left && e.Key != Key.Right) return;
-            NavView.OpenPaneLength = ClampPaneWidth(NavView.OpenPaneLength + (e.Key == Key.Left ? -16 : 16));
-            SavePaneWidth();
-            e.Handled = true;
-        }
-
-        private void SavePaneWidth()
-        {
-            int width = (int)Math.Round(NavView.OpenPaneLength);
-            NavView.OpenPaneLength = width;
-            _paneWidthChanged?.Invoke(width);
-        }
-
         private void FloatingSwitch_Toggled(object sender, RoutedEventArgs e)
         {
             if (!_loaded) return;
@@ -950,8 +914,18 @@ namespace deskmonitor
             _intervalChanged?.Invoke(IndexToInterval(IntervalCombo.SelectedIndex));
         }
 
-        // 检查更新 toggle: reports immediately (persisted for the NEXT startup's check)
-        // and gates the 更新源 picker (same pattern as the Clash switch).
+        private void UpdateCheck_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loaded) _updateCheckChanged(UpdateCheckSwitch.IsOn);
+        }
+
+        private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            CheckUpdateButton.IsEnabled = false;
+            try { await _checkUpdate(this); }
+            finally { CheckUpdateButton.IsEnabled = true; }
+        }
+
         private void MetricSwitch_Toggled(object sender, RoutedEventArgs e)
         {
             if (!_loaded) return;
@@ -1135,6 +1109,8 @@ namespace deskmonitor
         }
 
         internal void ReloadPlugins() => _pluginManager.ReloadCatalog();
+
+        internal void RefreshPluginTheme() => _pluginManager.ApplyTheme();
 
         internal void RefreshPluginStatus(PluginSnapshot snapshot) => _pluginManager.RefreshStatus(snapshot);
 

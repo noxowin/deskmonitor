@@ -8,7 +8,7 @@
 
 1. 从 [GitHub Releases](https://github.com/noxowin/deskmonitor/releases/latest) 下载 `DeskMonitor.exe`，放到独立目录并运行。适用于 Windows 10 和 Windows 11，需要 .NET Framework 4.8。
 2. 右键任务栏上的监测区域，打开 **设置 → 插件**。
-3. 选择 **打开插件目录**，将下载的 `.plugin` 文件放进去，DeskMonitor 会自动加载。也可用 **导入插件** 选择同一个文件。已安装的旧版 ZIP 插件可以继续使用。
+3. 在 **官方仓库** 浏览、安装、更新或移除插件。手动下载的 `.plugin` 文件也可以通过 **导入插件** 或 **打开插件目录** 安装。已安装的旧版 ZIP 插件可以继续使用。
 4. 点击任务栏中的插件读数，打开该插件的独立详情页。**设置 → 外观 → 项目顺序** 可以分别拖动每个插件。单个插件超过四个读数时用 `+N` 汇总，暂无数据的插件自动收起。
 
 | 插件 | 显示内容 |
@@ -17,13 +17,15 @@
 | 电脑电源 | 电脑电池电量、充电状态及 Windows 提供的剩余续航 |
 | 今日进度 | 本地一天已经过去的比例和距离午夜的时间 |
 
-安装 `peripheral-battery.plugin` 即可读取 Windows 上报的蓝牙电量和 Wireless Battery 支持的 2.4 GHz 接收器电量。插件内置 Wireless Battery 和 HeadsetControl，安装后自动采集。[上游版本和随包源码](extensions/peripheral-battery/vendor/README.md)
+安装 `peripheral-battery.plugin` 即可读取 Windows 上报的蓝牙电量和 BatteryHub 支持的 2.4 GHz 接收器电量。插件内置 BatteryHub（原名 Wireless Battery）和 HeadsetControl，安装后自动采集。[上游版本和随包源码](extensions/peripheral-battery/vendor/README.md)
 
-在外设电量详情页可逐个勾选要在任务栏显示的设备。所有设备隐藏或暂无可用电量时，任务栏不会为插件留空。从 **设置 → 插件 → 外设电量** 的下方可重新勾选设备。
+外设电量详情页可选择设备查看电量、连接状态和 24 小时、7 天或 30 天历史。可修改选中设备的显示名称和低电量阈值，以及调整设备在任务栏上的显示和顺序。所有设备隐藏或暂无可用电量时，任务栏不留空。从 **设置 → 插件 → 外设电量** 可以重新勾选设备，并配置采集间隔、历史和充放电提醒。
 
 使用 Kysona 协议的 2.4 GHz 鼠标（如 MpandaMouse 4K）偶尔读不到电量时，如果 USB 接收器仍在，插件会保留最近一次电量最多 30 分钟，并在详情标注「上次读数」及时间。接收器拔出后，下一次采集会清除该读数。
 
-在 **设置 → 外观 → 强调色** 的色板中，点击「系统」色块跟随 Windows，也可选择预设色。色板会显示 Windows 当前的强调色。拖动设置左侧导航的右边缘可以调整宽度。
+在 **设置 → 外观 → 强调色** 的色板中，点击「系统」色块跟随 Windows，也可选择预设色。色板会显示 Windows 当前的强调色。左上角的侧栏按钮可展开或收起导航。
+
+在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的新版本。安装会重启应用。
 
 ## 开发与编译
 

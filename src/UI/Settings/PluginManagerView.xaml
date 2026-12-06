@@ -3,50 +3,109 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
              xmlns:local="clr-namespace:deskmonitor">
+    <UserControl.Resources>
+        <Style x:Key="PluginCard" TargetType="Border">
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14" />
+            <Setter Property="Margin" Value="0,0,4,8" />
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style x:Key="SecondaryText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </UserControl.Resources>
     <DockPanel>
-        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <Button x:Name="InstallButton" Content="导入插件…" Click="Install_Click" Margin="0,0,8,8" />
-            <Button Content="打开插件目录" Click="OpenFolder_Click" Margin="0,0,0,8" />
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+            <Button x:Name="InstallButton" Content="导入插件…" Click="Install_Click" Margin="0,0,8,4" />
+            <Button Content="打开插件目录" Click="OpenFolder_Click" Margin="0,0,0,4" />
         </WrapPanel>
-        <TextBlock x:Name="OperationText" DockPanel.Dock="Top" Margin="0,0,0,12"
-                   Visibility="Collapsed"
-                   TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-        <TextBlock x:Name="EmptyText" Text="导入插件，或把 .plugin 文件放入插件目录。"
-                   TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-        <Grid x:Name="InstalledPlugins" Visibility="Collapsed">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" />
-                <ColumnDefinition Width="3*" />
-            </Grid.ColumnDefinitions>
-            <ListBox x:Name="PluginList" DisplayMemberPath="Name" SelectionChanged="PluginList_SelectionChanged"
-                     AutomationProperties.Name="已安装的插件" />
-            <local:TouchDragScrollViewer Grid.Column="1" Margin="18,0,0,0"
-                                         Style="{DynamicResource {x:Type ScrollViewer}}"
-                                         VerticalScrollBarVisibility="Auto"
-                                         IsEnableSmoothManipulating="False" PanningMode="None"
-                                         local:ScrollCacheDuringTouch.Enabled="True">
-                <local:TouchDragScrollViewer.Physics>
-                    <local:SnappyScrollPhysics />
-                </local:TouchDragScrollViewer.Physics>
-                <StackPanel x:Name="PluginInfo">
-                    <TextBlock x:Name="NameText" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock x:Name="DescriptionText" TextWrapping="Wrap" Margin="0,4,0,12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <ui:ToggleSwitch x:Name="EnabledSwitch" Header="启用插件" Toggled="Enabled_Toggled" />
-                    <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,6,0,12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <StackPanel x:Name="InputPanel" Margin="0,0,0,16">
-                        <TextBlock x:Name="InputLabel" FontWeight="SemiBold" />
-                        <TextBlock x:Name="InputPathText" TextWrapping="Wrap" Margin="0,3,0,6" />
-                        <WrapPanel>
-                            <Button Content="选择文件…" Click="ChooseInput_Click" Margin="0,0,8,0" />
-                            <Button x:Name="ClearInputButton" Content="清除" Click="ClearInput_Click" />
-                        </WrapPanel>
-                    </StackPanel>
-                    <Button Content="移除插件" Click="Remove_Click" HorizontalAlignment="Left" />
-                    <local:PluginReadingsView x:Name="PluginReadings" Visibility="Collapsed" Margin="0,16,0,0" />
-                </StackPanel>
-            </local:TouchDragScrollViewer>
-        </Grid>
+        <TextBlock x:Name="OperationText" DockPanel.Dock="Top" Margin="0,4,0,8" Visibility="Collapsed"
+                   AutomationProperties.LiveSetting="Polite" Style="{StaticResource SecondaryText}" />
+        <TabControl x:Name="PluginTabs" Style="{DynamicResource TabControlPivotStyle}"
+                    SelectionChanged="PluginTabs_SelectionChanged">
+            <TabItem Header="已安装" Style="{DynamicResource TabItemPivotStyle}">
+                <DockPanel Margin="0,8,0,0">
+                    <ComboBox x:Name="PluginList" DockPanel.Dock="Top" Margin="0,0,4,10" MinWidth="180"
+                              HorizontalAlignment="Left" MaxDropDownHeight="280" DisplayMemberPath="Name"
+                              SelectionChanged="PluginList_SelectionChanged" AutomationProperties.Name="已安装的插件" />
+                    <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Text="还没有已安装的插件。可在「官方仓库」选择安装。"
+                               Margin="0,8,0,0" Style="{StaticResource SecondaryText}" />
+                    <local:TouchDragScrollViewer x:Name="InstalledPlugins" Style="{DynamicResource {x:Type ScrollViewer}}"
+                                                 IsEnableSmoothManipulating="False" PanningMode="None"
+                                                 HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                                                 local:ScrollCacheDuringTouch.Enabled="True">
+                        <local:TouchDragScrollViewer.Physics><local:SnappyScrollPhysics /></local:TouchDragScrollViewer.Physics>
+                        <StackPanel x:Name="PluginInfo">
+                            <Border Style="{StaticResource PluginCard}">
+                                <StackPanel>
+                                    <TextBlock x:Name="NameText" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="VersionText" Margin="0,3,0,0" Style="{StaticResource SecondaryText}" />
+                                    <TextBlock x:Name="DescriptionText" Margin="0,8,0,10" TextWrapping="Wrap" />
+                                    <WrapPanel>
+                                        <ui:ToggleSwitch x:Name="EnabledSwitch" AutomationProperties.Name="启用插件"
+                                                         Toggled="Enabled_Toggled" Margin="0,0,12,4" />
+                                        <Button x:Name="SelectedUpdateButton" Content="更新" Click="OfficialInstall_Click"
+                                                Visibility="Collapsed" Margin="0,0,8,4" />
+                                        <Button x:Name="RemoveButton" Content="移除" Click="Remove_Click" Margin="0,0,0,4" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="StatusText" Margin="0,4,0,0" Style="{StaticResource SecondaryText}" />
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="InputPanel" Style="{StaticResource PluginCard}">
+                                <StackPanel>
+                                    <TextBlock x:Name="InputLabel" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="InputPathText" TextWrapping="Wrap" Margin="0,3,0,6" />
+                                    <WrapPanel>
+                                        <Button Content="选择文件…" Click="ChooseInput_Click" Margin="0,0,8,0" />
+                                        <Button x:Name="ClearInputButton" Content="清除" Click="ClearInput_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            <local:PluginReadingsView x:Name="PluginReadings" Visibility="Collapsed" Margin="0,4,4,8" />
+                            <ContentControl x:Name="BatteryReadings" Visibility="Collapsed" Margin="0,4,4,8" HorizontalContentAlignment="Stretch" />
+                            <local:PeripheralBatterySettingsView x:Name="BatterySettings" Visibility="Collapsed" Margin="0,4,4,8" />
+                        </StackPanel>
+                    </local:TouchDragScrollViewer>
+                </DockPanel>
+            </TabItem>
+            <TabItem x:Name="OfficialTab" Header="官方仓库" Style="{DynamicResource TabItemPivotStyle}">
+                <DockPanel Margin="0,8,0,0">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button x:Name="RepositoryRefresh" Content="刷新仓库" Click="RepositoryRefresh_Click" Margin="0,0,8,4" />
+                        <TextBlock x:Name="RepositoryStatus" VerticalAlignment="Center" Margin="0,0,0,4"
+                                   Style="{StaticResource SecondaryText}" />
+                    </WrapPanel>
+                    <local:TouchDragScrollViewer Style="{DynamicResource {x:Type ScrollViewer}}"
+                                                 IsEnableSmoothManipulating="False" PanningMode="None"
+                                                 HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                                                 local:ScrollCacheDuringTouch.Enabled="True">
+                        <local:TouchDragScrollViewer.Physics><local:SnappyScrollPhysics /></local:TouchDragScrollViewer.Physics>
+                        <ItemsControl x:Name="OfficialList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource PluginCard}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding VersionText}" Margin="0,3,0,0" Style="{StaticResource SecondaryText}" />
+                                            <TextBlock Text="{Binding Description}" Margin="0,6,0,8" TextWrapping="Wrap" />
+                                            <WrapPanel>
+                                                <Button Content="{Binding ActionText}" Tag="{Binding Plugin}"
+                                                        Click="OfficialInstall_Click" Visibility="{Binding InstallVisibility}"
+                                                        Margin="0,0,8,0" Style="{DynamicResource AccentButtonStyle}" />
+                                                <Button Content="移除" Tag="{Binding Installed}" Click="Remove_Click"
+                                                        Visibility="{Binding RemoveVisibility}" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </local:TouchDragScrollViewer>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
     </DockPanel>
 </UserControl>

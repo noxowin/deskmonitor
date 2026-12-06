@@ -18,4 +18,4 @@
 
 ## 外设电量插件
 
-插件包内包含 Wireless Battery 1.0.8 与 HeadsetControl 4.3.0 的分发和许可材料，以及对应源码。参见[第三方归档文件、校验值与提取说明](extensions/peripheral-battery/vendor/README.md)。
+外设电量插件包含 BatteryHub（原 Wireless Battery）和 HeadsetControl 的分发和许可材料，以及对应源码。参见[随包版本、校验值与归档说明](extensions/peripheral-battery/vendor/README.md)。

@@ -41,7 +41,7 @@ namespace deskmonitor
         private int[] _itemOrder = TaskbarWindow.NormalizeItemOrder(null);
         private int _sampleIntervalMs = 1000;
         private int _samplingMask = SystemSampler.DefaultMask;
-        private readonly HashSet<int> _clickDisabledSlots = new HashSet<int>();
+        private readonly HashSet<OverlayDetailTarget> _clickDisabledTargets = new HashSet<OverlayDetailTarget>();
         private GpuTaskbarContent _gpuContent = GpuTaskbarContent.Usage;
         private bool _gpuTempFahrenheit;
         private bool _floatingTopmost = true;
@@ -52,7 +52,7 @@ namespace deskmonitor
         private bool _floatingFullscreenHide = true;
         private IntPtr[] _keepOut = Array.Empty<IntPtr>();
 
-        public Action<TaskbarWindow, int> ToggleCallback;
+        public Action<TaskbarWindow, OverlayDetailSelection> ToggleCallback;
         public Action RightClickRequested;
         public Action<int, int> FloatingPositionChanged;
         public Action<int, int> FloatingDragged;
@@ -276,12 +276,12 @@ namespace deskmonitor
         public void SetClashApi(bool enabled, string address, string secret) => _sampling.SetClashApi(enabled, address, secret);
         public void SetPublicIpLookup(bool enabled) => _sampling.SetPublicIpLookup(enabled);
 
-        public void SetColumnClickEnabled(int slot, bool enabled)
+        public void SetDetailClickEnabled(OverlayDetailTarget target, bool enabled)
         {
-            if (slot < 0) return;
-            if (enabled) _clickDisabledSlots.Remove(slot);
-            else _clickDisabledSlots.Add(slot);
-            foreach (var window in _windows) window.SetColumnClickEnabled(slot, enabled);
+            if (target.Slot < 0) return;
+            if (enabled) _clickDisabledTargets.Remove(target);
+            else _clickDisabledTargets.Add(target);
+            foreach (var window in _windows) window.SetDetailClickEnabled(target, enabled);
         }
 
         public void SetFloatingTopmost(bool on)
@@ -481,9 +481,9 @@ namespace deskmonitor
         private void ConfigureWindow(Entry entry)
         {
             var window = entry.Window;
-            window.ToggleCallback = column =>
+            window.ToggleCallback = selection =>
             {
-                if (entry.Desired && !_stopping) ToggleCallback?.Invoke(window, column);
+                if (entry.Desired && !_stopping) ToggleCallback?.Invoke(window, selection);
             };
             window.RightClickRequested = () => RightClickRequested?.Invoke();
             window.SetPlacement(_onLeft, _snapToStart);
@@ -493,8 +493,8 @@ namespace deskmonitor
             window.SetSampleInterval(_sampleIntervalMs);
             window.SetOverlayMetricSamplingMask(_samplingMask);
             window.SetOverlayGpuTempDisplay(_gpuContent, _gpuTempFahrenheit);
-            foreach (int slot in _clickDisabledSlots)
-                window.SetColumnClickEnabled(slot, false);
+            foreach (var target in _clickDisabledTargets)
+                window.SetDetailClickEnabled(target, false);
             window.SetFloatingMode(entry.Floating, _floatingX, _floatingY);
             window.SetFloatingTopmost(_floatingTopmost);
             window.SetFloatingAllowOutOfBounds(_floatingAllowOutOfBounds);

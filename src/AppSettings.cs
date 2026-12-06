@@ -184,7 +184,6 @@ namespace deskmonitor
         public AppThemeSetting? Theme { get; set; }
         /// <summary>Appearance preset identifier, or null to use the live Windows accent.</summary>
         public string AccentColor { get; set; }
-        public int? SettingsPaneWidth { get; set; }
 
         /// <summary>
         /// Taskbar overlay sampling/refresh cadence in ms (500 / 1000 / 2000 from the
@@ -339,20 +338,9 @@ namespace deskmonitor
         public string ClashApiSecret { get; set; }
 
         /// <summary>
-        /// 启动时检查更新 (设置 → 通用): null = on (the default — only the disabled state
-        /// is ever written). Once per launch <see cref="UpdateChecker"/> reads the latest
-        /// release tag from the configured <see cref="UpdateSource"/> and prompts when a
-        /// newer version exists. Takes effect on the next startup.
+        /// 启动时检查更新 (设置 → 关于): null = enabled. Checks the official DeskMonitor release on startup.
         /// </summary>
         public bool? UpdateCheckEnabled { get; set; }
-
-        /// <summary>
-        /// 更新源 (设置 → 通用): "cnb" (null, the default — the releases page's
-        /// server-rendered HTML is scraped, since CNB's OpenAPI requires a login even for
-        /// public repos) or "github" (the anonymous releases JSON API). Only the
-        /// non-default choice is ever written.
-        /// </summary>
-        public string UpdateSource { get; set; }
 
         /// <summary>
         /// The release tag the user dismissed with 不再提醒 (e.g. "v1.0.1"), null = none.

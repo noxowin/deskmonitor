@@ -1,0 +1,168 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
+
+namespace deskmonitor
+{
+    internal static class AppUpdateInstaller
+    {
+        internal const string Argument = "--apply-official-update";
+        internal const string CleanupArgument = "--finish-official-update";
+        private const string FolderPrefix = ".deskmonitor-update-";
+        private const string HelperName = "update-helper.exe";
+
+        internal static void Prepare(OfficialReleases.Package package)
+        {
+            if (package.Version <= VersionInfo.CurrentVersion) throw new InvalidOperationException("仅可安装较新的版本。");
+            using (var current = Process.GetCurrentProcess())
+            {
+                string target = current.MainModule.FileName;
+                string token = Guid.NewGuid().ToString("N");
+                string staging = StagePath(Path.GetDirectoryName(target), token);
+                Directory.CreateDirectory(staging, StagingSecurity());
+                try
+                {
+                    string download = Path.Combine(staging, OfficialReleases.AppFileName);
+                    string hash = package.Download(download);
+                    ValidateApp(download, package.Version);
+                    string helper = Path.Combine(staging, HelperName);
+                    File.Copy(target, helper, overwrite: false);
+                    using (var ready = new EventWaitHandle(false, EventResetMode.AutoReset, ReadyEvent(token)))
+                    using (var worker = Start(helper, $"{Argument} {current.Id} {token} {hash} {package.Version}"))
+                    {
+                        if (!ready.WaitOne(TimeSpan.FromSeconds(10)))
+                            throw new IOException("无法启动更新程序。请重试。");
+                    }
+                }
+                catch
+                {
+                    CleanStage(staging);
+                    throw;
+                }
+            }
+        }
+
+        internal static int Apply(string[] args)
+        {
+            if (args.Length != 5 || !int.TryParse(args[1], out int parentId) || !ValidToken(args[2])
+                || !Version.TryParse(args[4], out var version) || version <= VersionInfo.CurrentVersion) return 1;
+
+            string token = args[2];
+            string staging = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
+            string parentFolder = Path.GetDirectoryName(staging);
+            if (parentFolder == null || !SamePath(staging, StagePath(parentFolder, token))) return 1;
+
+            string target;
+            string download = Path.Combine(staging, OfficialReleases.AppFileName);
+            try
+            {
+                using (var parent = Process.GetProcessById(parentId))
+                {
+                    // Hold the process object open across the handoff and wait for this exact instance.
+                    if (parent.Handle == IntPtr.Zero) return 1;
+                    target = parent.MainModule.FileName;
+                    if (!SamePath(Path.GetDirectoryName(target), parentFolder)
+                        || IsReparsePoint(staging) || IsReparsePoint(download) || IsReparsePoint(target)) return 1;
+                    OfficialReleases.VerifySha256(download, args[3]);
+                    ValidateApp(download, version);
+                    using (var ready = EventWaitHandle.OpenExisting(ReadyEvent(token))) ready.Set();
+                    if (!parent.WaitForExit(30000)) return 1;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("应用更新程序未能就绪", ex);
+                return 1;
+            }
+
+            string backup = Path.Combine(parentFolder, $"DeskMonitor-before-{version}-{token}.backup");
+            bool replaced = false;
+            try
+            {
+                OfficialReleases.VerifySha256(download, args[3]);
+                File.Replace(download, target, backup);
+                replaced = true;
+                using (Start(target, $"{CleanupArgument} {token}")) { }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("应用更新失败，尝试恢复原版本", ex);
+                try
+                {
+                    if (replaced || File.Exists(backup))
+                    {
+                        if (File.Exists(target)) File.Replace(backup, target, null);
+                        else File.Move(backup, target);
+                    }
+                    using (Start(target, $"{CleanupArgument} {token}")) { }
+                }
+                catch (Exception restore) { Logger.Error("应用更新恢复失败", restore); }
+                System.Windows.MessageBox.Show("安装更新失败。" + Environment.NewLine + ex.Message,
+                    "DeskMonitor 更新", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                return 1;
+            }
+        }
+
+        internal static void CleanAfterRestart(string token)
+        {
+            if (!ValidToken(token)) return;
+            string staging = StagePath(AppDomain.CurrentDomain.BaseDirectory, token);
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                for (int i = 0; i < 10 && !CleanStage(staging); i++) Thread.Sleep(500);
+            });
+        }
+
+        private static bool CleanStage(string staging)
+        {
+            try
+            {
+                if (!Directory.Exists(staging)) return true;
+                if (IsReparsePoint(staging)) return true;
+                File.Delete(Path.Combine(staging, OfficialReleases.AppFileName));
+                File.Delete(Path.Combine(staging, HelperName));
+                Directory.Delete(staging);
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static void ValidateApp(string path, Version version)
+        {
+            var assembly = System.Reflection.AssemblyName.GetAssemblyName(path);
+            if (assembly.Name != "DeskMonitor" || !Equals(assembly.Version, new Version(version.Major, version.Minor,
+                Math.Max(0, version.Build), Math.Max(0, version.Revision))))
+                throw new InvalidDataException("下载的主程序与发布版本不一致。");
+        }
+
+        private static string StagePath(string root, string token) => Path.Combine(root, FolderPrefix + token);
+        private static DirectorySecurity StagingSecurity()
+        {
+            // The elevated worker and the verified payload live together until the swap.
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            security.SetOwner(admins);
+            foreach (var identity in new[] { admins, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+                security.AddAccessRule(new FileSystemAccessRule(identity, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            return security;
+        }
+
+        private static bool ValidToken(string value) => Guid.TryParseExact(value, "N", out _);
+        private static string ReadyEvent(string token) => @"Local\DeskMonitor.Update." + token;
+        private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        private static bool IsReparsePoint(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+
+        private static Process Start(string executable, string arguments) => Process.Start(new ProcessStartInfo(executable, arguments)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executable),
+        }) ?? throw new IOException("无法启动 DeskMonitor。");
+    }
+}

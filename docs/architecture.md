@@ -27,7 +27,8 @@ disagree, the code wins — fix this file.
   任务栏显示 两者's GPU usage+temperature are each ONE two-row block; a horizontal block starts
   at a cell's top. Single rows fill any reserved row in the preceding cell. If that row
   stays unfilled, the unmatched single row moves to the end. Vertical columns keep each
-  two-row block together. Up to four rows from one plugin lead to that plugin's own popup.
+  two-row block together. Each plugin has up to four taskbar readings. The battery plugin
+  routes a clicked reading to its device ID and opens the device chooser from the overflow cell.
   Empty groups free their width and the window shrinks (`ResizeForLayout`; slot IDs stay stable).
   Both forms, every orientation, hit-testing and popup anchors consume this same geometry.
   **Two taskbar families**, detected per
@@ -45,7 +46,7 @@ disagree, the code wins — fix this file.
   - **Orientation is orthogonal to the family**: a **side-docked (vertical) taskbar** — the
     classical one since Win10, and on Win11 26H2 the native 设置 → 任务栏位置 左侧/右侧 — transposes
     EITHER family's overlay into a COLUMN GRID (`ComputeVerticalLayout` / `DrawVertical` /
-    `HitTestSlot`); the probe is the taskbar rect's aspect, never `classical` (getting that wrong
+    `HitTestDetail`); the probe is the taskbar rect's aspect, never `classical` (getting that wrong
     is the "覆盖层盖满整条任务栏、任务栏点不动" incident — gotchas §44). The bar's THICKNESS picks the
     form: one ~48-DIP column below `STRIP_TWO_LINE_MIN_W` becomes padded label-over-value blocks
     (44 DIP per row; the padding is what keeps a label with its own value — gotchas §44), a
@@ -104,14 +105,19 @@ render a safe empty snapshot if the first sample has not arrived; they never sam
 
 The UI thread watches the plugin directory and reconciles additions and removals after a short debounce.
 Settings hosts the plugin manager inline and receives the catalog and status updates on the same UI thread.
-Each plugin has its own layout, order and pin slot. The sampling mask controls the built-in metrics.
+Each plugin has its own layout slot and order. The sampling mask controls the built-in metrics.
 Plugin sampling queues one background request per enabled plugin with a process-wide limit of
 three. Explorer starts the host's one-shot broker under the signed-in desktop account. The broker
 runs before WPF and the elevation gate. A per-query pipe returns the bounded JSON response and
-signals cancellation. The [plugin API](plugin-api.md) describes the executable contract.
-Plugins supply the reading labels, values, icons and detail text. The host uses the
-same rows in the taskbar flyout and under the selected plugin's settings, and stores
-row visibility preferences.
+signals cancellation. The broker also reports launch, timeout and exit failures over that pipe,
+so settings can distinguish Windows denying execution from the plugin finding no devices.
+The [plugin API](plugin-api.md) describes the executable contract. The official catalog in settings
+reads stable plugin release assets. Installation checks the asset checksum, API version, plugin ID
+and version before upgrading the local file and reloading the sampler’s configuration.
+Plugins supply the reading labels, values, icons and detail text. The taskbar, flyout and
+settings consume the same snapshot. The official peripheral-battery background worker records
+fresh readings and computes alerts.
+The WPF thread renders the snapshots and shows the alerts once per report.
 
 Sampling and every overlay have independent `LastTickTickCount` heartbeats. App's watchdog checks
 each expected thread, excluding cancelled entries and those legitimately waiting for a taskbar.
@@ -144,12 +150,16 @@ Implementation in `DetailWindow`, comments at the sites:
 - Pinning grows a `TitleBarBand` out of the top (composed from `TitleBarButton`, NOT iNKORE's
   `TitleBarControl` — standalone it NREs; the ✕ works only because DetailWindow's ctor registers
   the `SystemCommands.CloseWindowCommand` binding). Unpin restores the saved pre-pin position.
-- While pinned, that column is **press-disabled on every overlay** (re-enabled on unpin AND close)
-  and deselected on the anchor; unpin re-selects it. `Window_Closing` requests a column-aware
-  deselect so a newer selection is never wiped. There is still at most one pinned window per column
-  globally, not one per display.
+- A pinned detail target is **press-disabled on every overlay** and deselected on its anchor.
+  Unpin restores the click and the highlight. Each battery device has its own target. Other
+  metrics and plugin dashboards use the layout slot. Each target has at most one pinned window
+  across displays. The selection belongs to an individual opening, so closing it only clears
+  that opening's highlight.
 
-## Startup: probe dispatch → elevation gate → single-instance guard → first-run guide
+## Startup: worker dispatch → elevation gate → single-instance guard → first-run guide
+
+`Program` dispatches the one-shot plugin probe and application-update helper before WPF.
+The update helper completes the executable replacement described in [gotchas §33](gotchas.md#33-更新检测).
 
 **The app always runs elevated, self-managed** (manifest `asInvoker`): `App.RunElevationGate`
 (src/App.xaml.cs) runs at the top of `OnStartup`, BEFORE the single-instance mutex — an exiting
@@ -230,7 +240,7 @@ src/
     ConsentDialog           first-run UAC-consent prompt (iNKORE modern window, unelevated)
     AlreadyRunningDialog    二次启动通知（iNKORE modern window — 各覆盖层的实时位置）
     StartupGuideWindow      first-run display-mode/placement cards with vector diagrams (iNKORE + Mica)
-    UpdateAvailableDialog   发现新版本提醒 (iNKORE modern window — 立即更新/不再提醒/稍后)
+    UpdateAvailableDialog   发现新版本提醒 (iNKORE modern window — 下载并重启/不再提醒/稍后)
     Common/                 formatters · ProcessListTip · ProcessKillMenu (the process lists' right-click 结束进程: list-level menu + confirm card, same rebind-proof pattern as ProcessListTip) · ProcessIconCache (the shared per-exe icon cache) · ChartTipHost/ChartPalette (the shared chart hover tip + colors) · PivotNavButtonFix · FollowTagPanel · the scroll stack
     Details/                the metric IDetailViews
     Charts/                 hand-drawn DrawingContext charts

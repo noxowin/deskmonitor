@@ -84,16 +84,45 @@
              single TemplateSettings.TopPadding feeds THREE spots (the pane toggle
              row, the pane content AND an in-card band above the page) — off removes
              the dead white band at the card's top so every page starts at the card's
-             edge; the hamburger then lives in the caption strip (the usual Fluent
+             edge; the sidebar button lives in the caption strip (the usual Fluent
              pattern), which the caption band's left margin below makes room for.
              The back button is collapsed (no stack to go back on) or Auto would show
              a dead arrow. PaneDisplayMode stays Auto: ≥1008 DIP (the default window
              size) the pane is open with labels, 641–1007 icon-compact, <641 minimal
-             hamburger. -->
+             sidebar button only. -->
         <ui:NavigationView x:Name="NavView"
                            IsBackButtonVisible="Collapsed"
                            IsTitleBarAutoPaddingEnabled="False"
+                           OpenPaneLength="176"
                            SelectionChanged="NavView_SelectionChanged">
+            <ui:NavigationView.PaneToggleButtonStyle>
+                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                    <Setter Property="ToolTip" Value="展开侧栏" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Surface" Margin="4" CornerRadius="4" Background="Transparent">
+                                    <ui:FontIcon FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                 Icon="{x:Static ui:FluentSystemIcons.PanelLeft_20_Regular}" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=ui:NavigationView}}" Value="True">
+                            <Setter Property="ToolTip" Value="收起侧栏" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ui:NavigationView.PaneToggleButtonStyle>
             <ui:NavigationView.MenuItems>
                 <ui:NavigationViewItem x:Name="NavGeneral" Content="通用" IsSelected="True">
                     <ui:NavigationViewItem.Icon>
@@ -535,7 +564,7 @@
                     </StackPanel>
                 </local:TouchDragScrollViewer>
 
-                <Grid x:Name="PluginsPage" Visibility="Collapsed" Margin="44,0,44,32">
+                <Grid x:Name="PluginsPage" Visibility="Collapsed" Margin="28,0,28,20">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -609,6 +638,10 @@
                                 <TextBlock x:Name="VersionText" FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </Border>
+                            <Button x:Name="CheckUpdateButton" Content="检查更新" HorizontalAlignment="Center"
+                                    Margin="0,12,0,0" Click="CheckUpdate_Click" />
+                            <ui:ToggleSwitch x:Name="UpdateCheckSwitch" Header="启动时检查更新" HorizontalAlignment="Center"
+                                             Margin="0,12,0,0" Toggled="UpdateCheck_Toggled" />
 
                             <!-- The creative touch: the app's OWN live CPU waveform — push-fed
                                  by RefreshAbout() off App's SnapshotChanged pump (no timer here),
@@ -680,63 +713,13 @@
             </Grid>
         </ui:NavigationView>
 
-        <Thumb x:Name="PaneResizeHandle" Width="10" Margin="-5,32,0,0"
-               HorizontalAlignment="Left" Cursor="SizeWE" Focusable="True"
-               AutomationProperties.Name="调整左侧导航宽度"
-               ToolTip="拖动调整导航宽度，也可用左右方向键"
-               DragStarted="PaneResize_DragStarted" DragDelta="PaneResize_DragDelta"
-               DragCompleted="PaneResize_DragCompleted" KeyDown="PaneResize_KeyDown">
-            <Thumb.RenderTransform>
-                <TranslateTransform X="{Binding OpenPaneLength, ElementName=NavView}" />
-            </Thumb.RenderTransform>
-            <Thumb.Style>
-                <Style TargetType="Thumb">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="Thumb">
-                                <Border Background="Transparent">
-                                    <Border x:Name="Grip" Width="2" Height="28" CornerRadius="1"
-                                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                                            Background="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Grip" Property="Background"
-                                                Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsDragging" Value="True">
-                                        <Setter TargetName="Grip" Property="Background"
-                                                Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsKeyboardFocused" Value="True">
-                                        <Setter TargetName="Grip" Property="Background"
-                                                Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                    <Style.Triggers>
-                        <MultiDataTrigger>
-                            <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding DisplayMode, ElementName=NavView}" Value="Expanded" />
-                                <Condition Binding="{Binding IsPaneOpen, ElementName=NavView}" Value="True" />
-                            </MultiDataTrigger.Conditions>
-                            <Setter Property="Visibility" Value="Visible" />
-                        </MultiDataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Thumb.Style>
-        </Thumb>
-
         <!-- Caption band (extended title-bar area), OVERLAID on the NavigationView:
              transparent so the Mica shows through and iNKORE's TitleBar hit-tests it
              as the drag region; the TextBlock itself is hit-test-invisible. The left
-             48 DIP stays clear of the hamburger, which lives in this strip now that
+             48 DIP stays clear of the sidebar button, which lives in this strip now that
              IsTitleBarAutoPaddingEnabled is off — the margin keeps the band from
              swallowing its clicks. The band is 46 tall (pane margin 3 + the 40-tall
-             toggle row + 3) so the caption title shares the hamburger's centerline
+             toggle row + 3) so the caption title shares the sidebar button's centerline
              (a 32 band would float it ~7 DIP high). Holds only the small caption
              title, Win11-Settings style. -->
         <Border Height="46" VerticalAlignment="Top" Background="Transparent"

@@ -1,0 +1,122 @@
+<UserControl x:Class="deskmonitor.PeripheralBatteryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
+             xmlns:local="clr-namespace:deskmonitor">
+    <StackPanel>
+        <DockPanel Margin="0,0,0,8" LastChildFill="True">
+            <Button DockPanel.Dock="Right" Content="刷新" Click="Refresh_Click" Margin="8,0,0,0"
+                    VerticalAlignment="Center" AutomationProperties.Name="立即刷新电量" />
+            <Button x:Name="OptionsButton" DockPanel.Dock="Right" Content="设备选项" Click="ToggleOptions_Click"
+                    Visibility="Collapsed" Margin="8,0,0,0" VerticalAlignment="Center" />
+            <ComboBox x:Name="Devices" SelectionChanged="Device_Changed" DropDownClosed="DeviceMenu_Closed"
+                      HorizontalContentAlignment="Stretch" MaxDropDownHeight="220"
+                      AutomationProperties.Name="选择外设">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Left" Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets"
+                                       Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding BatteryListValue}" Margin="8,0,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </DockPanel>
+        <TextBlock x:Name="MissingDevice" Text="设备当前离线" Visibility="Collapsed" Margin="0,0,0,8"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <StackPanel x:Name="Overview">
+            <Border x:Name="Summary" CornerRadius="8" Padding="12" Margin="0,0,0,8"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" MaxWidth="130" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="DeviceName" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="DeviceState" Margin="0,3,0,0" FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <TextBlock x:Name="DeviceValue" Grid.Column="1" FontSize="27" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap"
+                                   Typography.NumeralAlignment="Tabular" />
+                    </Grid>
+                    <ProgressBar x:Name="LevelBar" Minimum="0" Maximum="100" Height="6" Margin="0,9,0,0"
+                                 AutomationProperties.Name="外设电量" />
+                    <TextBlock x:Name="LatestReading" Margin="0,7,0,0" FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+            <Border x:Name="HistoryPanel" CornerRadius="8" Padding="12" Margin="0,0,0,8"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <ComboBox x:Name="TimeRange" DockPanel.Dock="Right" SelectedIndex="0" MinWidth="108"
+                                  SelectionChanged="Range_Changed" AutomationProperties.Name="电量历史时间范围">
+                            <ComboBoxItem Content="过去 24 小时" Tag="1" />
+                            <ComboBoxItem Content="过去 7 天" Tag="7" />
+                            <ComboBoxItem Content="过去 30 天" Tag="30" />
+                        </ComboBox>
+                        <TextBlock Text="电量历史" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <local:BatteryHistoryChart x:Name="HistoryChart" Height="80" />
+                    <TextBlock x:Name="EmptyHistory" Text="暂无历史读数" FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Grid x:Name="HistoryLabels">
+                        <TextBlock x:Name="RangeStartText" HorizontalAlignment="Left" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="现在" HorizontalAlignment="Right" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                    <TextBlock x:Name="HistoryStats" Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Popup x:Name="HistoryTip" Placement="Relative" PlacementTarget="{Binding ElementName=HistoryChart}"
+                           AllowsTransparency="True" IsHitTestVisible="False">
+                        <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" CornerRadius="4" Padding="8,4">
+                            <TextBlock x:Name="HistoryTipText" FontSize="12" />
+                        </Border>
+                    </Popup>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+        <WrapPanel x:Name="DeviceActions" Margin="0,0,0,6">
+            <CheckBox x:Name="ShowSelected" Content="在任务栏显示" VerticalAlignment="Center" Click="ShowSelected_Click" Margin="0,0,8,0" />
+            <Button x:Name="MoveUp" Content="上移" Click="Move_Click" Tag="-1" Margin="0,0,4,0" />
+            <Button x:Name="MoveDown" Content="下移" Click="Move_Click" Tag="1" />
+        </WrapPanel>
+        <ContentControl x:Name="FlyoutEditor" Visibility="Collapsed" HorizontalContentAlignment="Stretch" />
+        <ui:SettingsExpander x:Name="DeviceOptions" Header="设备选项">
+            <ui:SettingsExpander.Items>
+                <ui:SettingsCard x:Name="DeviceOptionsCard" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="0,4,0,8">
+                        <TextBlock Text="设备名称" Margin="0,0,0,4" />
+                        <TextBox x:Name="AliasBox" MaxLength="60" AutomationProperties.Name="设备名称"
+                                 ui:ControlHelper.PlaceholderText="留空使用设备原名" />
+                        <DockPanel Margin="0,8,0,0">
+                            <ComboBox x:Name="DeviceThreshold" DockPanel.Dock="Right" SelectedValuePath="Tag" MinWidth="86"
+                                      AutomationProperties.Name="此设备的低电量提醒">
+                                <ComboBoxItem Tag="0" Content="跟随全局" />
+                                <ComboBoxItem Tag="-1" Content="关闭" />
+                                <ComboBoxItem Tag="5" Content="5%" /><ComboBoxItem Tag="10" Content="10%" />
+                                <ComboBoxItem Tag="15" Content="15%" /><ComboBoxItem Tag="20" Content="20%" />
+                                <ComboBoxItem Tag="25" Content="25%" /><ComboBoxItem Tag="30" Content="30%" />
+                                <ComboBoxItem Tag="35" Content="35%" /><ComboBoxItem Tag="40" Content="40%" />
+                            </ComboBox>
+                            <TextBlock Text="低电量提醒" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                            <Button x:Name="ClearHistoryButton" Content="清除历史" Click="ClearHistory_Click" Margin="0,0,8,0" />
+                            <Button Content="保存" Click="SaveDevice_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </ui:SettingsCard>
+            </ui:SettingsExpander.Items>
+        </ui:SettingsExpander>
+    </StackPanel>
+</UserControl>

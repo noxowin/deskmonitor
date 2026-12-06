@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using MonitorPlugin;
 
 namespace deskmonitor
@@ -108,12 +109,27 @@ namespace deskmonitor
             throw new InvalidDataException("请选择 .plugin 或旧版 ZIP 插件");
         }
 
-        private InstalledPlugin InstallSingleFile(string path)
+        internal InstalledPlugin InstallOfficial(string path, string id, Version version, string hash)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return InstallSingleFile(path, id, version, hash); }
+                catch (IOException ex) when (attempt < 8 && ((ex.HResult & 0xffff) == 32 || (ex.HResult & 0xffff) == 33))
+                {
+                    // A running poll can briefly hold the plugin executable open.
+                    Thread.Sleep(250);
+                }
+            }
+        }
+
+        private InstalledPlugin InstallSingleFile(string path, string id = null, Version version = null, string hash = null)
         {
             var manifest = ReadSingleFile(path);
+            if (id != null && (manifest.Id != id || Version.Parse(manifest.Version) != version))
+                throw new InvalidDataException("插件清单与官方发布的 ID 或版本不符。");
             EnsureRoot();
             string target = Path.Combine(_root, FolderName(manifest.Id) + SingleFileExtension);
-            if (string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), _root, StringComparison.OrdinalIgnoreCase))
+            if (id == null && string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), _root, StringComparison.OrdinalIgnoreCase))
                 return new InstalledPlugin(manifest, Path.GetFullPath(path), singleFile: true);
 
             string staging = Path.Combine(_root, ".install-" + Guid.NewGuid().ToString("N"));
@@ -122,6 +138,14 @@ namespace deskmonitor
                 File.Copy(path, staging, overwrite: false);
                 var copied = ReadSingleFile(staging);
                 if (copied.Id != manifest.Id) throw new InvalidDataException("导入期间插件 ID 发生变化");
+                if (id != null)
+                {
+                    OfficialReleases.VerifySha256(staging, hash);
+                    var installed = List().FirstOrDefault(plugin => plugin.Manifest.Id == id);
+                    if (installed != null && Version.Parse(installed.Manifest.Version) >= version)
+                        throw new InvalidOperationException("已安装相同或更新的插件版本。");
+                    if (installed?.SingleFile == true) target = installed.Location;
+                }
                 if (File.Exists(target))
                 {
                     RejectReparsePoint(target);
