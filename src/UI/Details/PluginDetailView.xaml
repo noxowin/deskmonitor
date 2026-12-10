@@ -7,8 +7,12 @@
         <DockPanel Margin="0,2,0,12" LastChildFill="True">
             <ContentControl x:Name="PinSlotHost" DockPanel.Dock="Right"
                             VerticalAlignment="Center" Margin="8,0,0,0" />
+            <local:PluginOpenView x:Name="PanelSettings" DockPanel.Dock="Right"
+                                  VerticalAlignment="Center" Margin="8,0,0,0" />
             <TextBlock x:Name="TitleText" Text="插件" FontSize="22" TextTrimming="CharacterEllipsis" />
         </DockPanel>
+        <local:PluginOpenView x:Name="OpenPlugin" Margin="0,0,0,8" />
+        <local:PluginDevicePanel x:Name="DevicePanel" />
         <TextBlock x:Name="StatusText" Text="暂无数据" TextWrapping="Wrap" Margin="0,0,0,8"
                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         <local:TouchDragScrollViewer x:Name="ReadingsScroll" MaxHeight="380"

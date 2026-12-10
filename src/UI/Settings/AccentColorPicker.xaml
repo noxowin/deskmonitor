@@ -21,7 +21,7 @@
         </DockPanel>
 
         <TabControl x:Name="PickerTabs" Style="{DynamicResource TabControlPivotStyle}">
-            <TabItem Header="色板" Style="{DynamicResource TabItemPivotStyle}">
+            <TabItem Header="色板" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
                 <ListBox x:Name="Swatches" Margin="0,6,0,4" Background="Transparent"
                          AutomationProperties.Name="强调色色板" SelectionChanged="Swatches_SelectionChanged">
                     <ListBox.Template>
@@ -60,12 +60,12 @@
                     </ListBox.ItemContainerStyle>
                 </ListBox>
             </TabItem>
-            <TabItem Header="光谱" Style="{DynamicResource TabItemPivotStyle}">
+            <TabItem Header="光谱" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
                 <picker:SquarePicker Width="220" Height="220" Margin="0,8" HorizontalAlignment="Left" PickerType="HSV"
                                      local:TouchDragScrollViewer.TouchDragExcluded="True"
                                      SelectedColor="{Binding DraftColor, RelativeSource={RelativeSource AncestorType=local:AccentColorPicker}, Mode=TwoWay}" />
             </TabItem>
-            <TabItem Header="滑块" Style="{DynamicResource TabItemPivotStyle}">
+            <TabItem Header="滑块" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
                 <picker:ColorSliders Margin="0,8" ShowAlpha="False"
                                      local:TouchDragScrollViewer.TouchDragExcluded="True"
                                      SelectedColor="{Binding DraftColor, RelativeSource={RelativeSource AncestorType=local:AccentColorPicker}, Mode=TwoWay}" />

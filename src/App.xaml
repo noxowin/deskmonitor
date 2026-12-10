@@ -16,6 +16,12 @@
                 <ResourceDictionary Source="pack://application:,,,/FluentWpfCore;component/Themes/Generic.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- Pivot never draws the TabView geometry. The helper still runs during Loaded
+                 and SizeChanged, when HwndSource or its CompositionTarget can be null. -->
+            <Style x:Key="DeskMonitorPivotTabItemStyle" TargetType="TabItem" BasedOn="{StaticResource TabItemPivotStyle}">
+                <Setter Property="ui:TabItemHelper.IsEnabled" Value="False" />
+            </Style>
+
             <!-- Subtle Fluent 2 chrome button for header icon toggles (iNKORE ships no
                  standalone icon toggle button): transparent until hover, 4px radius, theme
                  fills; IsChecked keeps the hover fill lit. Shared by DetailWindow's pin

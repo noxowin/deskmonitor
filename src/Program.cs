@@ -7,7 +7,7 @@ namespace deskmonitor
         [STAThread]
         private static int Main(string[] args)
         {
-            // The one-shot plugin poll runs before WPF and the application's elevation gate.
+            // Plugin polling and interactive launch run before WPF and the elevation gate.
             if (args.Length > 0 && args[0] == PluginProbe.Argument)
                 return PluginProbe.RunWorker(args);
             if (args.Length > 0 && args[0] == AppUpdateInstaller.Argument)

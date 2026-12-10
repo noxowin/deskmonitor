@@ -378,6 +378,7 @@ namespace deskmonitor
             _taskbars.SetPlacement(_config.OverlayOnLeft != false, _config.OverlaySnapToStart == true);
             _taskbars.SetCompactLayout(_config.CompactLayout == true);
             _taskbars.SetShowSeparators(_config.ShowSeparators != false);
+            _taskbars.SetCenterSingleRows(_config.CenterSingleRows != false);
             _taskbars.SetSampleInterval(_config.SampleIntervalMs ?? 1000);
             _taskbars.SetMetricSamplingMask(SamplingMaskOf(_config));
             StartPluginWatcher();
@@ -758,6 +759,7 @@ namespace deskmonitor
                 DetailWindow.NormalizeWidth(_config.DetailPanelWidth), OnDetailWidthChanged,
                 _config.CompactLayout == true, OnCompactLayoutChanged,
                 _config.ShowSeparators != false, OnShowSeparatorsChanged,
+                _config.CenterSingleRows != false, OnCenterSingleRowsChanged,
                 _pluginOrder.Resolve(_config.DisplayOrder, _config.ItemOrder),
                 _pluginOrder.Defaults, _pluginOrder.Names, OnItemOrderChanged,
                 _config.FloatingMode == true, OnFloatingModeChanged,
@@ -853,6 +855,14 @@ namespace deskmonitor
             TrySaveConfig();
             _taskbars.SetShowSeparators(on);
             Logger.Info($"显示分割线{(on ? "开启" : "关闭")}——重绘所有覆盖层");
+        }
+
+        private void OnCenterSingleRowsChanged(bool on)
+        {
+            _config.CenterSingleRows = on ? (bool?)null : false;
+            TrySaveConfig();
+            _taskbars.SetCenterSingleRows(on);
+            Logger.Info($"单项居中{(on ? "开启" : "关闭")}——重绘所有覆盖层");
         }
 
         private void OnItemOrderChanged(IReadOnlyList<int> order)

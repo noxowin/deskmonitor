@@ -51,6 +51,7 @@ namespace deskmonitor
         private readonly Action<bool> _updateCheckChanged;
         private readonly Action<bool> _compactChanged;        // 紧凑模式 (the item pitch)
         private readonly Action<bool> _showSeparatorsChanged; // 显示分割线 (taskbar + floating)
+        private readonly Action<bool> _centerSingleRowsChanged;
         private readonly Action<IReadOnlyList<int>> _itemOrderChanged;
         private IReadOnlyList<int> _defaultItemOrder;
         private IReadOnlyDictionary<int, string> _pluginNames;
@@ -105,6 +106,8 @@ namespace deskmonitor
         /// <param name="showSeparators">Current 显示分割线 state (yaml null = the on default).</param>
         /// <param name="showSeparatorsChanged">Reported with the requested on/off — redraws
         /// both overlay forms without changing their layout.</param>
+        /// <param name="centerSingleRows">Current 单项居中 state (yaml null = on).</param>
+        /// <param name="centerSingleRowsChanged">Updates drawing and hit targets for single rows.</param>
         /// <param name="itemOrder">Current slot order, shared by the taskbar and floating forms.</param>
         /// <param name="itemOrderChanged">Reported once after a drag is dropped or the order is reset.</param>
         /// <param name="floatingMode">Current 悬浮模式 state (yaml null = the off default).</param>
@@ -193,6 +196,7 @@ namespace deskmonitor
             int detailOpacity, Action<int> detailOpacityChanged, int detailWidth, Action<int> detailWidthChanged,
             bool compactLayout, Action<bool> compactLayoutChanged,
             bool showSeparators, Action<bool> showSeparatorsChanged,
+            bool centerSingleRows, Action<bool> centerSingleRowsChanged,
             IReadOnlyList<int> itemOrder, IReadOnlyList<int> defaultItemOrder,
             IReadOnlyDictionary<int, string> pluginNames, Action<IReadOnlyList<int>> itemOrderChanged,
             bool floatingMode, Action<bool> floatingChanged,
@@ -232,6 +236,7 @@ namespace deskmonitor
             UpdateCheckSwitch.IsOn = updateCheckOn;
             _compactChanged = compactLayoutChanged;
             _showSeparatorsChanged = showSeparatorsChanged;
+            _centerSingleRowsChanged = centerSingleRowsChanged;
             _itemOrderChanged = itemOrderChanged;
             _floatingChanged = floatingChanged;
             _floatingTopmostChanged = floatingTopmostChanged;
@@ -285,6 +290,7 @@ namespace deskmonitor
                 : detailWidth == DetailWindow.WidePanelWidth ? 1 : 0;
             CompactSwitch.IsOn = compactLayout;
             ShowSeparatorsSwitch.IsOn = showSeparators;
+            CenterSingleRowsSwitch.IsOn = centerSingleRows;
             UpdateItemOrder(itemOrder, defaultItemOrder, pluginNames);
             FloatingSwitch.IsOn = floatingMode;
             FloatingTopmostSwitch.IsOn = floatingTopmost;
@@ -794,6 +800,12 @@ namespace deskmonitor
         {
             if (!_loaded) return;
             _showSeparatorsChanged?.Invoke(ShowSeparatorsSwitch.IsOn);
+        }
+
+        private void CenterSingleRowsSwitch_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (!_loaded) return;
+            _centerSingleRowsChanged?.Invoke(CenterSingleRowsSwitch.IsOn);
         }
 
         private void OnLeftSwitch_Toggled(object sender, RoutedEventArgs e)

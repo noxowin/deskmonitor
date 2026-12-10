@@ -14,7 +14,7 @@ Three files, one design. **`src/UI/Common/TouchDragScrollViewer.cs` is the singl
 information pane, the five detail views' process lists and the plugin readings list. These use
 `TouchDragScrollViewer` with `SnappyScrollPhysics` and `ScrollCacheDuringTouch.Enabled="True"`.
 Inline plugin readings scroll with the rest of the selected plugin's information. The taskbar
-flyout supplies a bounded scroller for generic plugin reading lists. The battery flyout switches
+flyout supplies bounded scrollers for generic plugin readings and nearby devices. The battery flyout switches
 between the overview and device options within the same panel.
 
 ## Why it exists at all

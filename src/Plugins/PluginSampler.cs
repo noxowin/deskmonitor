@@ -60,7 +60,9 @@ namespace deskmonitor
             Percent = reading.Battery?.Percent is int percent && percent >= 0 && percent <= 100 ? percent : (int?)null;
             IsCharging = reading.Battery?.Charging ?? Detail.Contains("充电中");
             IsStale = reading.Battery?.Stale == true || Detail.Contains("上次读数");
-            OnTaskbar = reading.ShowOnTaskbar != false && TaskbarValue.Length > 0;
+            IconOnly = reading.IconOnly;
+            Symbol = PluginSymbol.Parse(reading.Symbol);
+            OnTaskbar = reading.ShowOnTaskbar != false && (IconOnly || TaskbarValue.Length > 0);
             IsHistoryOnly = historyOnly;
             Glyph = reading.Icon switch
             {
@@ -71,15 +73,21 @@ namespace deskmonitor
         }
         public string Label { get; private set; }
         public string Id { get; }
-        public string Value { get; }
+        public string Value { get; private set; }
         public string TaskbarValue { get; }
-        public string Detail { get; }
+        public string Detail { get; private set; }
         public string Glyph { get; }
         public bool OnTaskbar { get; }
         public int? Percent { get; }
         public bool IsCharging { get; }
         public bool IsStale { get; }
         public bool IsHistoryOnly { get; }
+        public bool IconOnly { get; }
+        public PluginSymbol Symbol { get; }
+        public string Indicator { get; private set; }
+        public int? Badge { get; private set; }
+        public long BytesPerSecond { get; private set; }
+        public bool IsAnimated => Indicator == "sending" || Indicator == "receiving";
         public string BatteryListValue => IsHistoryOnly ? "历史" : Value;
 
         // Older official packages emitted their percentage as display text only.
@@ -96,6 +104,17 @@ namespace deskmonitor
             return copy;
         }
 
+        public PluginRow WithLiveStatus(LiveReading status)
+        {
+            var copy = (PluginRow)MemberwiseClone();
+            if (status.Value != null) copy.Value = SingleLine(status.Value, 120);
+            if (status.Detail != null) copy.Detail = SingleLine(status.Detail, 240);
+            copy.Badge = status.Badge is int badge && badge >= 0 ? Math.Min(badge, 10) : (int?)null;
+            copy.BytesPerSecond = Math.Max(0, status.BytesPerSecond ?? 0);
+            copy.Indicator = status.State;
+            return copy;
+        }
+
         internal static string SingleLine(string value, int max)
         {
             if (string.IsNullOrWhiteSpace(value)) return "";
@@ -107,9 +126,10 @@ namespace deskmonitor
     internal sealed class PluginSection
     {
         private readonly PluginActivation _activation;
+        private readonly LiveReading _live;
 
         public PluginSection(PluginActivation activation, string status, IReadOnlyList<PluginRow> rows = null,
-            BatteryReport batteryReport = null)
+            BatteryReport batteryReport = null, LiveReading live = null)
         {
             _activation = activation;
             Id = activation.Plugin.Manifest.Id;
@@ -117,13 +137,19 @@ namespace deskmonitor
             Slot = activation.Slot;
             Status = status ?? "";
             _rawRows = rows ?? Array.Empty<PluginRow>();
-            Rows = activation.Battery == null ? _rawRows : Array.AsReadOnly(_rawRows.OrderBy(row =>
+            _live = live;
+            var currentRows = live == null ? _rawRows : Array.AsReadOnly(_rawRows.Select(row =>
+                row.IconOnly && string.Equals(row.Id, live.Id, StringComparison.OrdinalIgnoreCase)
+                    ? row.WithLiveStatus(live) : row).ToArray());
+            Rows = activation.Battery == null ? currentRows : Array.AsReadOnly(currentRows.OrderBy(row =>
             {
                 int index = Array.FindIndex(activation.RowOrder, id => StringComparer.OrdinalIgnoreCase.Equals(id, row.Id));
                 return index < 0 ? int.MaxValue : index;
             }).Select(row => row.WithAlias(activation.Battery.Device(row.Id)?.Alias)).ToArray());
             BatteryReport = batteryReport;
             TaskbarRows = Array.AsReadOnly(Rows.Where(IsShown).ToArray());
+            for (int i = 0; i < OverlayRows; i++)
+                if (TaskbarRows[i].IconOnly && i != OverflowRow) IconOnlyRows |= 1 << i;
             if (activation.Battery?.TaskbarStyle == BatteryTaskbarStyle.SegmentedRing
                 || activation.Battery?.TaskbarStyle == BatteryTaskbarStyle.ColorRing)
             {
@@ -141,6 +167,8 @@ namespace deskmonitor
         public int Slot { get; }
         public string Name { get; }
         public string Status { get; }
+        public InstalledPlugin Plugin => _activation.Plugin;
+        public DevicePanelState DevicePanel => _live?.Panel;
         public IReadOnlyList<PluginRow> Rows { get; }
         public IReadOnlyList<PluginRow> DetailRows { get; }
         private readonly IReadOnlyList<PluginRow> _rawRows;
@@ -152,11 +180,39 @@ namespace deskmonitor
         public string OverlayDeviceId(int row) => BatteryOptions != null && row >= 0 && row < OverlayRows
             && row != OverflowRow && TaskbarRows[row].Id.Length > 0 ? TaskbarRows[row].Id : null;
         public int BatteryRingRows { get; }
+        public int IconOnlyRows { get; }
         public bool UsesBatteryRing(int row) => (BatteryRingRows & (1 << row)) != 0;
+        public bool UsesIconOnly(int row) => (IconOnlyRows & (1 << row)) != 0;
+        public bool HasAnimatedIcon => TaskbarRows.Take(OverlayRows).Where((_, row) => UsesIconOnly(row)).Any(row => row.IsAnimated);
         public bool IsShown(PluginRow row) => row.OnTaskbar && !_activation.IsHidden(row.Id);
 
         public PluginSection WithActivation(PluginActivation activation) =>
-            ReferenceEquals(_activation, activation) ? this : new PluginSection(activation, Status, _rawRows, BatteryReport);
+            ReferenceEquals(_activation, activation) ? this : new PluginSection(activation, Status, _rawRows, BatteryReport, _live);
+
+        public PluginSection WithLiveStatus(LiveReading live)
+        {
+            if (live != null && (string.IsNullOrWhiteSpace(live.Id) || !_rawRows.Any(row =>
+                row.IconOnly && string.Equals(row.Id, live.Id, StringComparison.OrdinalIgnoreCase)))) live = null;
+            if (ReferenceEquals(_live, live) || (_live != null && live != null && _live.Id == live.Id
+                && _live.State == live.State && _live.Value == live.Value && _live.Detail == live.Detail
+                && _live.Badge == live.Badge && _live.BytesPerSecond == live.BytesPerSecond && PanelsMatch(_live.Panel, live.Panel)))
+                return this;
+            return new PluginSection(_activation, Status, _rawRows, BatteryReport, live);
+        }
+
+        internal static bool PanelsMatch(DevicePanelState first, DevicePanelState second)
+        {
+            if (ReferenceEquals(first, second)) return true;
+            if (first == null || second == null || first.Discovering != second.Discovering) return false;
+            return (first.Devices ?? Array.Empty<PanelDevice>()).Where(device => device != null)
+                .Select(device => (device.Id, device.Name, device.Kind, device.Detail, device.CanSend))
+                .SequenceEqual((second.Devices ?? Array.Empty<PanelDevice>()).Where(device => device != null)
+                    .Select(device => (device.Id, device.Name, device.Kind, device.Detail, device.CanSend)))
+                && (first.Actions ?? Array.Empty<PanelAction>()).Where(action => action != null)
+                    .Select(action => (action.Id, action.Label, action.Primary, action.Target))
+                    .SequenceEqual((second.Actions ?? Array.Empty<PanelAction>()).Where(action => action != null)
+                        .Select(action => (action.Id, action.Label, action.Primary, action.Target)));
+        }
     }
 
     internal sealed class PluginSnapshot
@@ -170,9 +226,11 @@ namespace deskmonitor
             Sections = Array.AsReadOnly(sections);
             _sectionsBySlot = sections.ToDictionary(section => section.Slot);
             OverlayRows = sections.Sum(section => section.OverlayRows);
+            HasAnimatedIcon = sections.Any(section => section.HasAnimatedIcon);
         }
         public IReadOnlyList<PluginSection> Sections { get; }
         public int OverlayRows { get; }
+        public bool HasAnimatedIcon { get; }
 
         public PluginSection SectionFor(int slot) => _sectionsBySlot.TryGetValue(slot, out var section) ? section : null;
         public int RowCount(int slot) => SectionFor(slot)?.OverlayRows ?? 0;
@@ -182,7 +240,8 @@ namespace deskmonitor
             {
                 var previous = other.SectionFor(section.Slot);
                 return section.OverlayRows == (previous?.OverlayRows ?? 0)
-                    && section.BatteryRingRows == (previous?.BatteryRingRows ?? 0);
+                    && section.BatteryRingRows == (previous?.BatteryRingRows ?? 0)
+                    && section.IconOnlyRows == (previous?.IconOnlyRows ?? 0);
             });
     }
 
@@ -214,6 +273,13 @@ namespace deskmonitor
                     var activation = poll.Activation;
                     var cancellation = poll.Cancellation.Token;
                     poll.Pending = Task.Run(() => ReadAsync(poll, activation, cancellation));
+                }
+                if (poll.Section.Rows.Count > 0 && poll.Activation.Plugin.Manifest.LiveStatus
+                    && LiveReadingPublisher.TryRead(poll.Section.Id, out var live))
+                {
+                    var next = poll.Section.WithLiveStatus(live);
+                    changed |= !ReferenceEquals(next, poll.Section);
+                    poll.Section = next;
                 }
             }
             if (changed)

@@ -89,6 +89,7 @@ namespace deskmonitor
         {
             var plugin = Selected;
             PluginInfo.Visibility = plugin == null ? Visibility.Collapsed : Visibility.Visible;
+            OpenPlugin.SetPlugin(plugin != null && IsPluginEnabled(plugin) ? plugin : null);
             if (plugin == null)
             {
                 PluginReadings.Refresh(null);

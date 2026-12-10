@@ -55,7 +55,7 @@
                 <Thickness x:Key="PivotItemMargin">0,2,0,0</Thickness>
             </TabControl.Resources>
             <TabControl.ItemContainerStyle>
-                <Style TargetType="TabItem" BasedOn="{StaticResource TabItemPivotStyle}">
+                <Style TargetType="TabItem" BasedOn="{StaticResource DeskMonitorPivotTabItemStyle}">
                     <Setter Property="Height" Value="30" />
                 </Style>
             </TabControl.ItemContainerStyle>

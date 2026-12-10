@@ -1,0 +1,195 @@
+<UserControl x:Class="deskmonitor.PluginDevicePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:deskmonitor"
+             xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
+             Visibility="Collapsed">
+    <UserControl.Resources>
+        <Style x:Key="ViewMode" TargetType="RadioButton">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Surface" CornerRadius="5" Background="Transparent"
+                                BorderBrush="Transparent" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource FocusStrokeColorOuterBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <DockPanel Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="8,0,0,0">
+                <RadioButton x:Name="GridMode" GroupName="NearbyViews" Style="{StaticResource ViewMode}"
+                             Click="ViewMode_Click" ToolTip="设备头像" AutomationProperties.Name="设备头像视图">
+                    <ui:FontIcon FontSize="16" Icon="{x:Static ui:FluentSystemIcons.Apps_16_Filled}"
+                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                </RadioButton>
+                <RadioButton x:Name="SignalMode" GroupName="NearbyViews" Style="{StaticResource ViewMode}"
+                             Click="ViewMode_Click" ToolTip="雷达波纹" AutomationProperties.Name="雷达波纹视图">
+                    <Path Width="16" Height="16" Stretch="Uniform"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                          Data="F0 M12.442 13.033c-.278.307-.319.777-.05 1.092.27.314.747.353 1.033.053a7.5 7.5 0 1 0-10.85 0c.286.3.763.261 1.032-.053.27-.315.23-.785-.05-1.092a6 6 0 1 1 8.884 0m-.987-1.15c-.265.318-.745.279-1.015-.036-.27-.314-.223-.784.015-1.123a3 3 0 1 0-4.91 0c.238.339.284.809.015 1.123-.27.315-.75.354-1.015.036a4.5 4.5 0 1 1 6.91 0M8 10.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3" />
+                </RadioButton>
+            </StackPanel>
+            <TextBlock Text="附近设备" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <StackPanel x:Name="Radar">
+            <Border Height="184" CornerRadius="10" ClipToBounds="True"
+                    Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                <Grid Width="252" Height="184" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Ellipse Width="182" Height="182" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.07" />
+                    <Ellipse Width="148" Height="148" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.08" />
+                    <Ellipse Width="105" Height="105" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.11" />
+                    <Ellipse Width="60" Height="60" Stroke="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.38" />
+                    <Ellipse x:Name="Sweep" Width="52" Height="52" Stroke="{DynamicResource AccentFillColorDefaultBrush}"
+                             StrokeThickness="1.5" RenderTransformOrigin="0.5,0.5" Opacity="0" />
+                    <Border Width="37" Height="37" CornerRadius="19"
+                            Background="{DynamicResource AccentFillColorDefaultBrush}">
+                        <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                   Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ItemsControl x:Name="RadarNodes">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><Canvas /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemContainerStyle>
+                            <Style TargetType="ContentPresenter">
+                                <Setter Property="Canvas.Left" Value="{Binding Left}" />
+                                <Setter Property="Canvas.Top" Value="{Binding Top}" />
+                            </Style>
+                        </ItemsControl.ItemContainerStyle>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Width="72">
+                                    <Button Width="32" Height="32" Padding="0" Tag="{Binding Device}"
+                                            HorizontalAlignment="Center" VerticalContentAlignment="Center"
+                                            IsEnabled="{Binding Device.CanSend}" Click="Device_Click"
+                                            ToolTip="{Binding Device.Name}" AutomationProperties.Name="{Binding Device.Name}">
+                                        <TextBlock Text="{Binding Device.Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15" />
+                                    </Button>
+                                    <TextBlock x:Name="NodeLabel" Text="{Binding Device.Name}" FontSize="10" Margin="2,2,2,0"
+                                               TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Device.IsSelected}" Value="True">
+                                        <Setter TargetName="NodeLabel" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                        <Setter TargetName="NodeLabel" Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Grid>
+            </Border>
+            <StackPanel x:Name="RadarPager" Orientation="Horizontal" HorizontalAlignment="Center"
+                        Margin="0,4,0,0" Visibility="Collapsed">
+                <Button x:Name="PreviousRadarPage" Click="PreviousRadarPage_Click" Padding="7,2"
+                        ToolTip="上一组设备" AutomationProperties.Name="上一组设备">
+                    <TextBlock Text="&#xE76B;" FontFamily="Segoe MDL2 Assets" />
+                </Button>
+                <TextBlock x:Name="RadarPage" Margin="10,0" VerticalAlignment="Center" />
+                <Button x:Name="NextRadarPage" Click="NextRadarPage_Click" Padding="7,2"
+                        ToolTip="下一组设备" AutomationProperties.Name="下一组设备">
+                    <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" />
+                </Button>
+            </StackPanel>
+        </StackPanel>
+
+        <local:TouchDragScrollViewer x:Name="DeviceScroll" MaxHeight="244"
+                                     Style="{DynamicResource {x:Type ScrollViewer}}"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                     IsEnableSmoothManipulating="False" PanningMode="None"
+                                     local:ScrollCacheDuringTouch.Enabled="True">
+            <local:TouchDragScrollViewer.Physics><local:SnappyScrollPhysics /></local:TouchDragScrollViewer.Physics>
+            <ItemsControl x:Name="Devices">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button x:Name="DeviceButton" Tag="{Binding}" IsEnabled="{Binding CanSend}"
+                                Click="Device_Click" Margin="1,0,3,4" Padding="4,7" HorizontalContentAlignment="Stretch"
+                                AutomationProperties.Name="{Binding Name}" ToolTip="{Binding Name}">
+                            <StackPanel>
+                                <Border x:Name="Avatar" Width="41" Height="41" CornerRadius="21"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}" Margin="0,0,0,5"
+                                        HorizontalAlignment="Center">
+                                    <TextBlock x:Name="AvatarGlyph" Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets"
+                                               FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Detail}" FontSize="10" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Button>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="DeviceButton" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                <Setter TargetName="Avatar" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                <Setter TargetName="AvatarGlyph" Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </local:TouchDragScrollViewer>
+
+        <TextBlock x:Name="EmptyText" TextWrapping="Wrap" Margin="0,5,0,5"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <TextBlock x:Name="CurrentStatus" TextWrapping="Wrap" Margin="0,6,0,3"
+                   AutomationProperties.LiveSetting="Polite" />
+        <ItemsControl x:Name="Actions" Margin="0,3,0,0">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button x:Name="ActionButton" Content="{Binding Label}" Tag="{Binding}" Click="Action_Click" Margin="0,0,8,4" />
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Primary}" Value="True">
+                            <Setter TargetName="ActionButton" Property="Style" Value="{DynamicResource AccentButtonStyle}" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <Border Margin="0,8,0,0" Padding="9" CornerRadius="8"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+            <StackPanel>
+                <DockPanel LastChildFill="True">
+                    <Button x:Name="ClearFiles" Content="清空" Click="ClearFiles_Click" DockPanel.Dock="Right"
+                            Margin="5,0,0,0" Visibility="Collapsed" />
+                    <Button Content="选择文件…" Click="ChooseFiles_Click" DockPanel.Dock="Right" Margin="6,0,0,0" />
+                    <TextBlock x:Name="FileSummary" Text="尚未选择文件" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <DockPanel LastChildFill="True" Margin="0,7,0,0">
+                    <Button x:Name="SendFiles" DockPanel.Dock="Right" Content="发送" Click="SendFiles_Click"
+                            Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Margin="6,0,0,0" />
+                    <TextBlock x:Name="Recipient" Text="请选择接收设备" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <TextBlock x:Name="OperationStatus" TextWrapping="Wrap" Margin="0,4,0,0"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+    </StackPanel>
+</UserControl>

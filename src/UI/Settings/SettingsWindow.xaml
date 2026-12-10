@@ -292,6 +292,12 @@
                             <ui:ToggleSwitch x:Name="ShowSeparatorsSwitch" Toggled="ShowSeparatorsSwitch_Toggled" />
                         </ui:SettingsCard>
 
+                        <ui:SettingsCard Header="单项居中"
+                                         Description="在水平任务栏与悬浮窗中，将独占一格的单行指标或插件上下居中。"
+                                         Margin="0,0,0,4">
+                            <ui:ToggleSwitch x:Name="CenterSingleRowsSwitch" Toggled="CenterSingleRowsSwitch_Toggled" />
+                        </ui:SettingsCard>
+
                         <ui:SettingsExpander x:Name="ItemOrderExpander" Header="项目顺序"
                                              IsExpanded="True"
                                              Description="拖动下方项目，调整任务栏窗口与悬浮窗的显示顺序；关闭采样的项目也会保留。"

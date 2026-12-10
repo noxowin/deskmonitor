@@ -20,14 +20,23 @@ namespace deskmonitor
         private const string PipePrefix = "DeskMonitor.Plugin.";
         private const int HeaderSize = 5; // One status byte and a 32-bit Windows error or exit code.
 
-        private enum Status : byte { Success, LaunchFailed, Timeout, MissingOutput, OutputTooLarge, ExitError, WorkerFailed }
+        private enum Status : byte { Success, LaunchFailed, Timeout, MissingOutput, OutputTooLarge, ExitError, WorkerFailed, Started }
 
         internal sealed class Failure : Exception
         {
             public Failure(string message) : base(message) { }
         }
 
-        public static async Task<byte[]> ReadAsync(string path, string inputFile, CancellationToken cancellation)
+        public static Task<byte[]> ReadAsync(string path, string inputFile, CancellationToken cancellation) =>
+            InvokeAsync(path, inputFile, "", cancellation);
+
+        public static Task OpenAsync(InstalledPlugin plugin) =>
+            InvokeAsync(plugin.Exe, null, " open", CancellationToken.None);
+
+        public static Task OpenPanelAsync(InstalledPlugin plugin) =>
+            InvokeAsync(plugin.Exe, null, " panel " + Process.GetCurrentProcess().Id, CancellationToken.None);
+
+        private static async Task<byte[]> InvokeAsync(string path, string inputFile, string mode, CancellationToken cancellation)
         {
             string id = Guid.NewGuid().ToString("N");
             using (var identity = WindowsIdentity.GetCurrent())
@@ -46,7 +55,7 @@ namespace deskmonitor
                     string encodedPath = EncodeArgument(path);
                     string encodedInput = EncodeArgument(inputFile);
                     await DesktopUserProcess.StartAsync(Assembly.GetExecutingAssembly().Location,
-                        $"{Argument} {id} {encodedPath} {encodedInput}", deadline.Token).ConfigureAwait(false);
+                        $"{Argument} {id} {encodedPath} {encodedInput}{mode}", deadline.Token).ConfigureAwait(false);
                     await pipe.WaitForConnectionAsync(deadline.Token).ConfigureAwait(false);
                     var reply = await ReadBoundedAsync(pipe, MaxResultBytes + HeaderSize).ConfigureAwait(false);
                     return DecodeReply(reply);
@@ -60,7 +69,13 @@ namespace deskmonitor
             {
                 using (var identity = WindowsIdentity.GetCurrent())
                     if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
-                if (args.Length != 4 || !Guid.TryParseExact(args[1], "N", out var id)) return 2;
+                string command;
+                if (args.Length == 4) command = Protocol.PollArgument;
+                else if (args.Length == 5 && args[4] == "open") command = Protocol.OpenArgument;
+                else if (args.Length == 6 && args[4] == "panel" && int.TryParse(args[5], out int owner) && owner > 0)
+                    command = Protocol.PanelArgument + " " + owner;
+                else return 2;
+                if (!Guid.TryParseExact(args[1], "N", out var id)) return 2;
 
                 string path = DecodeArgument(args[2]);
                 string input = DecodeArgument(args[3]);
@@ -72,7 +87,7 @@ namespace deskmonitor
                     PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification))
                 {
                     pipe.Connect(3000);
-                    try { return QueryPluginAsync(pipe, path, input).GetAwaiter().GetResult(); }
+                    try { return RunPluginAsync(pipe, path, input, command).GetAwaiter().GetResult(); }
                     catch (Exception)
                     {
                         return ReplyAsync(pipe, Status.WorkerFailed).GetAwaiter().GetResult();
@@ -82,15 +97,16 @@ namespace deskmonitor
             catch (Exception) { return 1; }
         }
 
-        private static async Task<int> QueryPluginAsync(Stream pipe, string path, string input)
+        private static async Task<int> RunPluginAsync(Stream pipe, string path, string input, string command)
         {
+            bool open = command != Protocol.PollArgument;
             var start = new ProcessStartInfo
             {
                 FileName = path,
-                Arguments = Protocol.PollArgument,
+                Arguments = command,
                 WorkingDirectory = Path.GetDirectoryName(path),
                 UseShellExecute = false,
-                RedirectStandardOutput = true,
+                RedirectStandardOutput = !open,
                 CreateNoWindow = true,
             };
             start.EnvironmentVariables.Remove(Protocol.InputFileVariable);
@@ -102,6 +118,7 @@ namespace deskmonitor
             using (var process = plugin)
             using (var timer = new CancellationTokenSource())
             {
+                if (open) return await ReplyAsync(pipe, Status.Started).ConfigureAwait(false);
                 try
                 {
                     Task<byte[]> output = ReadBoundedAsync(process.StandardOutput.BaseStream, MaxResultBytes);
@@ -145,7 +162,7 @@ namespace deskmonitor
             header[0] = (byte)status;
             Buffer.BlockCopy(BitConverter.GetBytes(error), 0, header, 1, sizeof(int));
             await pipe.WriteAsync(header, 0, header.Length).ConfigureAwait(false);
-            return status == Status.Success ? 0 : 1;
+            return status == Status.Success || status == Status.Started ? 0 : 1;
         }
 
         private static byte[] DecodeReply(byte[] reply)
@@ -154,6 +171,7 @@ namespace deskmonitor
             int error = BitConverter.ToInt32(reply, 1);
             switch ((Status)reply[0])
             {
+                case Status.Started: return Array.Empty<byte>();
                 case Status.Success:
                     if (reply.Length == HeaderSize) throw new Failure("插件未返回数据");
                     var result = new byte[reply.Length - HeaderSize];

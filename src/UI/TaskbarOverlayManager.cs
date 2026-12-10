@@ -38,6 +38,7 @@ namespace deskmonitor
         private bool _snapToStart;
         private bool _compactLayout;
         private bool _showSeparators = true;
+        private bool _centerSingleRows = true;
         private int[] _itemOrder = TaskbarWindow.NormalizeItemOrder(null);
         private int _sampleIntervalMs = 1000;
         private int _samplingMask = SystemSampler.DefaultMask;
@@ -239,6 +240,12 @@ namespace deskmonitor
         {
             _showSeparators = on;
             foreach (var window in _windows) window.SetShowSeparators(on);
+        }
+
+        public void SetCenterSingleRows(bool on)
+        {
+            _centerSingleRows = on;
+            foreach (var window in _windows) window.SetCenterSingleRows(on);
         }
 
         public void SetItemOrder(IEnumerable<int> order)
@@ -489,6 +496,7 @@ namespace deskmonitor
             window.SetPlacement(_onLeft, _snapToStart);
             window.SetCompactLayout(_compactLayout);
             window.SetShowSeparators(_showSeparators);
+            window.SetCenterSingleRows(_centerSingleRows);
             window.SetItemOrder(_itemOrder);
             window.SetSampleInterval(_sampleIntervalMs);
             window.SetOverlayMetricSamplingMask(_samplingMask);

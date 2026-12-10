@@ -305,6 +305,14 @@ in DIPs. Defaults are omitted from YAML. App applies both settings to open detai
 and passes them to new windows. Opacity slider writes share the existing appearance debounce.
 Width follows the configured preset and is limited by the anchor monitor's work area.
 
+## 17. 单项居中 — `CenterSingleRows` (null = on)
+
+**设置 → 外观** saves `centerSingleRows: false` when disabled. The overlay manager applies the
+setting to every current and newly created overlay. In horizontal layouts (embedded and floating),
+an unpaired row uses the full cell for drawing, highlighting and hit-testing. The rule uses layout
+occupancy for both built-in metrics and plugin rows. Paired rows, two-row blocks and vertical
+layouts use their usual rectangles. Group widths are independent of this setting.
+
 ## Not in settings.yaml at all
 
 **开机自启动** — the scheduled task itself is the state (`src/StartupTask.cs`). Never add a

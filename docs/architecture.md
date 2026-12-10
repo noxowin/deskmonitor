@@ -111,12 +111,20 @@ three. Explorer starts the host's one-shot broker under the signed-in desktop ac
 runs before WPF and the elevation gate. A per-query pipe returns the bounded JSON response and
 signals cancellation. The broker also reports launch, timeout and exit failures over that pipe,
 so settings can distinguish Windows denying execution from the plugin finding no devices.
+An explicit Open click uses that broker to start an independently owned interactive plugin process
+under the same desktop account. Its pipe acknowledges process launch, and the plugin owns its window
+and operation lifetime.
 The [plugin API](plugin-api.md) describes the executable contract. The official catalog in settings
 reads stable plugin release assets. Installation checks the asset checksum, API version, plugin ID
 and version before upgrading the local file and reloading the sampler’s configuration.
 Plugins supply the reading labels, values, icons and detail text. The taskbar, flyout and
 settings consume the same snapshot. The official peripheral-battery background worker records
 fresh readings and computes alerts.
+Opt-in interactive status uses a bounded, session-local read-only mapping at the sampling layer.
+Each overlay owns its vector resources and animation timer. The timer is armed only while a visible
+plugin icon is active and Windows animations are enabled.
+Live icon hover text uses a tracking tooltip on the overlay thread. Desktop plugin processes can
+opt into the host's device panel for discovery data and user-selected actions.
 The WPF thread renders the snapshots and shows the alerts once per report.
 
 Sampling and every overlay have independent `LastTickTickCount` heartbeats. App's watchdog checks
@@ -158,7 +166,7 @@ Implementation in `DetailWindow`, comments at the sites:
 
 ## Startup: worker dispatch → elevation gate → single-instance guard → first-run guide
 
-`Program` dispatches the one-shot plugin probe and application-update helper before WPF.
+`Program` dispatches the one-shot plugin broker and application-update helper before WPF.
 The update helper completes the executable replacement described in [gotchas §33](gotchas.md#33-更新检测).
 
 **The app always runs elevated, self-managed** (manifest `asInvoker`): `App.RunElevationGate`

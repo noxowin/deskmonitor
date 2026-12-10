@@ -101,6 +101,9 @@ namespace deskmonitor
         /// </summary>
         public bool? ShowSeparators { get; set; }
 
+        /// <summary>单项居中（设置 → 外观），null = 开启。</summary>
+        public bool? CenterSingleRows { get; set; }
+
         /// <summary>
         /// 任务栏窗口与悬浮窗口的采样项目顺序（设置 → 外观 → 项目顺序）。值为点击槽位
         /// 0=CPU、1=内存、2=磁盘、3=GPU、4=网络、5=插件；null = 按编号排序。

@@ -189,6 +189,7 @@ namespace deskmonitor
             public int SlotMask;
             public GpuTaskbarContent GpuContent;
             public bool Compact;
+            public bool CenterSingleRows;
             public int Columns;
             public float RowH;
             public int NetCol = -1;
@@ -214,12 +215,16 @@ namespace deskmonitor
             public float GroupW(int g)
             {
                 int pos = g * 2;
-                if (UsesBatteryRing(pos) && (SlotAt(pos + 1) < 0 || UsesBatteryRing(pos + 1)))
+                if (UsesCompactIcon(pos) && (SlotAt(pos + 1) < 0 || UsesCompactIcon(pos + 1)))
                     return BatteryRingPitch(Compact);
                 return TaskbarWindow.GroupW(NetPos >= 0 && NetPos / 2 == g ? 3 : 0, Compact);
             }
             public bool UsesBatteryRing(int pos) => pos >= 0 && pos < Count
                 && PluginGeometry.SectionFor(Slots[pos])?.UsesBatteryRing(PluginRows[pos]) == true;
+            public bool UsesCompactIcon(int pos) => UsesBatteryRing(pos) || (pos >= 0 && pos < Count
+                && PluginGeometry.SectionFor(Slots[pos])?.UsesIconOnly(PluginRows[pos]) == true);
+            public bool IsCenteredSingleRow(int pos) => CenterSingleRows && (pos & 1) == 0
+                && SlotAt(pos) >= 0 && SlotAt(pos + 1) < 0;
             public bool SlotVisible(int slot) => IsSlotEnabled(SlotMask, slot);
             public int SlotAt(int pos) => pos >= 0 && pos < Count ? Slots[pos] : -1;
             public int PositionOf(int slot) => Array.IndexOf(Slots, slot, 0, Count);
@@ -274,7 +279,7 @@ namespace deskmonitor
                 return pos == l.NetPos + 1 ? 0f : NetStripBlockH(l.Compact);
             if (l.GpuContent == GpuTaskbarContent.Both && l.SlotAt(pos) == 3)
                 return pos == l.TempPos ? 0f : GpuBothStripBlockH(l.Compact);
-            if (l.UsesBatteryRing(pos)) return BatteryRingPitch(l.Compact);
+            if (l.UsesCompactIcon(pos)) return BatteryRingPitch(l.Compact);
             return StripBlockH(l.Compact);
         }
 
@@ -325,20 +330,26 @@ namespace deskmonitor
         // form and the column count, so the window's size and the layout are mutually
         // dependent — ComputeTargetSize is the one caller that has to solve that circularity
         // (band clamp first, layout second); pass 0 for "not measured yet" → natural width.
+        private OverlayLayout GetLayout(bool vertical, float availableWidthDip)
+            => ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, vertical, availableWidthDip,
+                _compactLayout, _itemOrder, _pluginGeometry, _centerSingleRows);
+
         private static OverlayLayout ComputeLayout(int mask, GpuTaskbarContent gpuContent, bool vertical,
-            float availableWidthDip, bool compact, int[] itemOrder, PluginSnapshot pluginGeometry)
+            float availableWidthDip, bool compact, int[] itemOrder, PluginSnapshot pluginGeometry, bool centerSingleRows)
         {
             itemOrder = itemOrder ?? StandardItemOrder;
+            centerSingleRows = !vertical && centerSingleRows;
             var cached = _cachedLayout;
             if (cached != null && cached.SlotMask == mask && cached.GpuContent == gpuContent
                 && cached.Vertical == vertical && cached.AvailableWidth == availableWidthDip
-                && cached.Compact == compact && cached.ItemOrder == itemOrder && cached.PluginGeometry == pluginGeometry)
+                && cached.Compact == compact && cached.CenterSingleRows == centerSingleRows
+                && cached.ItemOrder == itemOrder && cached.PluginGeometry == pluginGeometry)
                 return cached;
 
             var layout = new OverlayLayout(MaxBuiltinPositions + pluginGeometry.OverlayRows)
             {
                 SlotMask = mask, GpuContent = gpuContent, Vertical = vertical, AvailableWidth = availableWidthDip,
-                Compact = compact, ItemOrder = itemOrder, PluginGeometry = pluginGeometry,
+                Compact = compact, ItemOrder = itemOrder, PluginGeometry = pluginGeometry, CenterSingleRows = centerSingleRows,
             };
             int hole = -1;
             foreach (int slot in itemOrder)
@@ -496,7 +507,9 @@ namespace deskmonitor
             float gx0 = l.GroupLeft(pos / 2);
             if (gx0 < 0f) return false;
             float gx1 = gx0 + l.GroupW(pos / 2);
-            r = (pos % 2 == 0)
+            r = l.IsCenteredSingleRow(pos)
+                ? new D2D_RECT_F { left = gx0, top = top, right = gx1, bottom = bottom }
+                : (pos % 2 == 0)
                 ? new D2D_RECT_F { left = gx0, top = top, right = gx1, bottom = mid }
                 : new D2D_RECT_F { left = gx0, top = mid, right = gx1, bottom = bottom };
             return true;
@@ -692,6 +705,15 @@ namespace deskmonitor
         internal void SetShowSeparators(bool on)
         {
             _showSeparators = on;
+            if (OverlayHwnd != IntPtr.Zero)
+                WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_SNAPSHOT, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        private volatile bool _centerSingleRows = true;
+
+        internal void SetCenterSingleRows(bool on)
+        {
+            _centerSingleRows = on;
             if (OverlayHwnd != IntPtr.Zero)
                 WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_SNAPSHOT, IntPtr.Zero, IntPtr.Zero);
         }
@@ -917,13 +939,13 @@ namespace deskmonitor
         // Current layout's logical width (hidden slots are gone, not blank) — read by
         // DetailWindow to centre its popup over a column.
         internal float LogicalWidth
-            => ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, _layoutVertical, _layoutAvailWidth, _compactLayout, _itemOrder, _pluginGeometry).Width;
+            => GetLayout(_layoutVertical, _layoutAvailWidth).Width;
 
         // Total layout height in DIPs — meaningful only in VERTICAL mode (horizontal
         // layouts take the band's height; the layout owns none). DetailWindow reads it
         // for the centre ratio when the taskbar is docked left/right.
         internal float LogicalHeight => _layoutVertical
-            ? ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, true, _layoutAvailWidth, _compactLayout, _itemOrder, _pluginGeometry).Height
+            ? GetLayout(true, _layoutAvailWidth).Height
             : 0f;
 
         // X centre of a hit slot — used to centre the detail popup over its column. A
@@ -936,10 +958,10 @@ namespace deskmonitor
         {
             if (_layoutVertical)
             {
-                var lv = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, true, _layoutAvailWidth, _compactLayout, _itemOrder, _pluginGeometry);
+                var lv = GetLayout(true, _layoutAvailWidth);
                 return TryDetailRect(lv, 0f, 0f, 0f, target, out var rect) ? (rect.left + rect.right) / 2f : 0f;
             }
-            var l = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, false, 0f, _compactLayout, _itemOrder, _pluginGeometry);
+            var l = GetLayout(false, 0f);
             int pos = l.PositionOf(target);
             return pos >= 0 ? l.GroupLeft(pos / 2) + l.GroupW(pos / 2) / 2f : 0f;
         }
@@ -950,7 +972,7 @@ namespace deskmonitor
         internal float ColumnCenterY(OverlayDetailTarget target)
         {
             if (!_layoutVertical) return 0f;
-            var l = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, true, _layoutAvailWidth, _compactLayout, _itemOrder, _pluginGeometry);
+            var l = GetLayout(true, _layoutAvailWidth);
             return TryDetailRect(l, 0f, 0f, 0f, target, out var rect) ? (rect.top + rect.bottom) / 2f : 0f;
         }
 
@@ -1134,13 +1156,12 @@ namespace deskmonitor
             float verticalAvail = vertical ? VerticalAvailWidth(verticalBandW, dpi) : 0f;
             var initialSnapshot = _latestShared ?? _sampling.LatestSnapshot ?? new SystemSnapshot { NetInfo = NetInfo.Empty };
             _pluginGeometry = initialSnapshot.Plugins;
-            ComputeTargetSize(_samplingEnabledMask, _gpuTaskbarContent, vertical, dpi,
-                verticalBandW, classical ? rcBar.bottom - rcBar.top : taskbarBandH, _compactLayout, _itemOrder, _pluginGeometry,
+            ComputeTargetSize(vertical, dpi, verticalBandW, classical ? rcBar.bottom - rcBar.top : taskbarBandH,
                 out int physicalWidth, out int physicalHeight);
-            var startupLayout = ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, vertical, verticalAvail, _compactLayout, _itemOrder, _pluginGeometry);
+            var startupLayout = GetLayout(vertical, verticalAvail);
             Logger.Info($"显示器={displayName} 任务栏族={(classical ? "经典(Win10/ExplorerPatcher)" : "Win11")} 竖直={vertical}"
                 + (vertical ? $"（任务栏 {taskbarRect.right - taskbarRect.left}x{taskbarRect.bottom - taskbarRect.top}px，条带宽 {taskbarBandW}px，{VerticalFormName(startupLayout)}）" : "")
-                + $" DPI={dpi} 覆盖层={physicalWidth}x{physicalHeight}px 采样掩码=0x{_samplingEnabledMask:X2} 间隔={_sampleIntervalMs}ms 紧凑={_compactLayout} 分割线={_showSeparators}{AnchorDiag(dpi)}");
+                + $" DPI={dpi} 覆盖层={physicalWidth}x{physicalHeight}px 采样掩码=0x{_samplingEnabledMask:X2} 间隔={_sampleIntervalMs}ms 紧凑={_compactLayout} 分割线={_showSeparators} 单项居中={startupLayout.CenterSingleRows}{AnchorDiag(dpi)}");
             // DXGI can't create 0-sized buffers — a 1px stub draws nothing (Draw skips
             // an empty layout) and resizes out the moment a metric comes back.
             physicalWidth = Math.Max(1, physicalWidth);
@@ -1361,6 +1382,10 @@ namespace deskmonitor
             pluginIconFormat.Object.SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
             state.PluginIconFormat = pluginIconFormat;
             state.BatteryRingIconFormat = CreateBatteryIconFormat(dwrite, 13f);
+            state.PluginBadgeFormat = dwrite.CreateTextFormat("Segoe UI", 6f);
+            state.PluginBadgeFormat.Object.SetTextAlignment(DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_CENTER);
+            state.PluginBadgeFormat.Object.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            state.PluginBadgeFormat.Object.SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
             state.BatterySmallRingIconFormat = CreateBatteryIconFormat(dwrite, 11f);
 
             // === Step 6: the device pipeline (D3D11 → DXGI swap chain → D2D1 → DComp) ===
@@ -1576,13 +1601,13 @@ namespace deskmonitor
         // --------------------------------------------------------------------
         private static void Draw(RenderState s)
         {
+            if (s != null) UpdatePluginMotion(s);
             // No usable device: the rebuild belongs to RecoverDevice (the tick calls it), and
             // a dead context can only fail again — this is also what keeps the per-mouse-move
             // Draw calls harmless while the device is down.
             if (s == null || s.DeviceLost || s.D2dContext == null) return;
 
-            var layout = ComputeLayout(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, s.Vertical,
-                s.AvailWidthDip, s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry);
+            var layout = s.Owner.GetLayout(s.Vertical, s.AvailWidthDip);
             if (layout.Width <= 0f) return;   // every metric off — the overlay is a stub
 
             var ctx = s.D2dContext;
@@ -1935,6 +1960,11 @@ namespace deskmonitor
                     DrawBatteryRing(ctx, s, rect, reading, section.BatteryOptions);
                     continue;
                 }
+                if (section.UsesIconOnly(rowIndex))
+                {
+                    DrawPluginIcon(ctx, s, rect, reading);
+                    continue;
+                }
                 string icon = overflow ? "\uEA6C" : reading.Glyph;
                 string value = overflow ? $"+{readings.Count - rowIndex}" : reading.TaskbarValue;
                 if (layout.TwoLine)
@@ -2149,6 +2179,7 @@ namespace deskmonitor
                 }
             }
             CrashTrace.NoteStep("绘制阶段");
+            if (s.PluginTip?.Visible == true) ShowPluginTip(s.Owner.OverlayHwnd, s);
             Draw(s);
         }
 
@@ -2290,6 +2321,7 @@ namespace deskmonitor
             s.SeparatorBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { r = 0f, g = 0f, b = 0f, a = 0.12f });
             s.BatteryTrackBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { a = 0.24f });
             s.BatteryColorBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { a = 1f });
+            s.PluginStatusBrush = s.D2dContext.CreateSolidColorBrush(new _D3DCOLORVALUE { a = 1f });
             // 悬浮模式's card fill — the widget's own background. The Win11 taskbar form never
             // draws it (its surface IS the taskbar); the 经典任务栏(Win10) form draws it as the
             // opaque backdrop (the 残影 cure — DrawHorizontal). Created black like the rest
@@ -2360,6 +2392,9 @@ namespace deskmonitor
             s.BatteryTrackBrush = null;
             s.BatteryColorBrush?.Dispose();
             s.BatteryColorBrush = null;
+            s.PluginStatusBrush?.Dispose();
+            s.PluginStatusBrush = null;
+            ReleasePluginPaths(s);
             s.CardBrush?.Dispose();
             s.CardBrush = null;
             s.CardBorderBrush?.Dispose();
@@ -2383,6 +2418,7 @@ namespace deskmonitor
         private static void ReleaseTextResources(RenderState s)
         {
             ReleaseCom(ref s.PluginIconFormat);
+            ReleaseCom(ref s.PluginBadgeFormat);
             ReleaseCom(ref s.BatteryRingIconFormat);
             ReleaseCom(ref s.BatterySmallRingIconFormat);
             ReleaseCom(ref s.StripValueFormat);
@@ -2487,8 +2523,7 @@ namespace deskmonitor
 
         private static void ComputeFloatingTargetSize(RenderState s, uint dpi, out int width, out int height)
         {
-            var layout = ComputeLayout(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent,
-                false, 0f, s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry);
+            var layout = s.Owner.GetLayout(false, 0f);
             width = layout.Width > 0f ? DpiScaleCeil(layout.Width, dpi) : 0;
             height = layout.Width > 0f ? DpiScaleCeil(s.FloatingHeightDip, dpi) : 0;
         }
@@ -2518,8 +2553,7 @@ namespace deskmonitor
                 if (!s.Vertical && bandH <= 0) return;   // the band isn't laid out yet
                 if (s.Vertical && bandW <= 0) return;
                 if (s.Vertical) s.AvailWidthDip = VerticalAvailWidth(bandW, newDpi);
-                ComputeTargetSize(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, s.Vertical, newDpi, bandW, bandH,
-                    s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry, out newPhysicalWidth, out newPhysicalHeight);
+                s.Owner.ComputeTargetSize(s.Vertical, newDpi, bandW, bandH, out newPhysicalWidth, out newPhysicalHeight);
             }
             Logger.Info($"DPI 变化 {s.Dpi}→{newDpi}——覆盖层重设 {newPhysicalWidth}x{newPhysicalHeight}px");
 
@@ -2572,8 +2606,7 @@ namespace deskmonitor
             {
                 GetBandSize(s, out int bandW, out int bandH);
                 if (s.Vertical) s.AvailWidthDip = VerticalAvailWidth(bandW, s.Dpi);
-                ComputeTargetSize(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, s.Vertical, s.Dpi, bandW, bandH,
-                    s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry, out newWidth, out newHeight);
+                s.Owner.ComputeTargetSize(s.Vertical, s.Dpi, bandW, bandH, out newWidth, out newHeight);
             }
             if (newWidth == s.PhysicalWidth && newHeight == s.PhysicalHeight) return;
             Logger.Debug($"采样布局变化——覆盖层重设 {s.PhysicalWidth}x{s.PhysicalHeight}→{newWidth}x{newHeight}px");
@@ -3619,12 +3652,10 @@ namespace deskmonitor
                 // as HandleDpiChange, DPI unchanged.
                 int bandW = TaskbarBandCross(s.TaskbarHwnd, taskbarRect, out int bandX);
                 s.AvailWidthDip = VerticalAvailWidth(bandW, s.Dpi);
-                ComputeTargetSize(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, true, s.Dpi, bandW, 0,
-                    s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry, out int wantW, out int wantH);
+                s.Owner.ComputeTargetSize(true, s.Dpi, bandW, 0, out int wantW, out int wantH);
                 if (wantW > 0 && wantH > 0 && (wantW != s.PhysicalWidth || wantH != s.PhysicalHeight))
                 {
-                    var wantLayout = ComputeLayout(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, true,
-                        s.AvailWidthDip, s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry);
+                    var wantLayout = s.Owner.GetLayout(true, s.AvailWidthDip);
                     Logger.Info($"竖直任务栏条带变化 {s.PhysicalWidth}x{s.PhysicalHeight}→{wantW}x{wantH}px（{VerticalFormName(wantLayout)}）——覆盖层跟随重设");
                     ResizeBackBuffer(s, wantW, wantH, s.Dpi);
                     s.PhysicalWidth = wantW;
@@ -3658,8 +3689,7 @@ namespace deskmonitor
             TaskbarBand(s.TaskbarHwnd, taskbarRect, out int taskbarHeight, out int bandY);
             if (taskbarHeight > 0 && taskbarHeight != s.PhysicalHeight)
             {
-                ComputeTargetSize(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, false, s.Dpi, 0, taskbarHeight,
-                    s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry, out int newW, out int newH);
+                s.Owner.ComputeTargetSize(false, s.Dpi, 0, taskbarHeight, out int newW, out int newH);
                 if (newW > 0 && newH > 0)
                 {
                     Logger.Info($"任务栏高度变化 {s.PhysicalHeight}→{newH}px——覆盖层跟随重设");
@@ -4238,8 +4268,7 @@ namespace deskmonitor
 
             GetBandSize(s, out int bandW, out int bandH);
             s.AvailWidthDip = s.Vertical ? VerticalAvailWidth(bandW, s.Dpi) : 0f;
-            ComputeTargetSize(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, s.Vertical, s.Dpi, bandW, bandH,
-                s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry, out int newWidth, out int newHeight);
+            s.Owner.ComputeTargetSize(s.Vertical, s.Dpi, bandW, bandH, out int newWidth, out int newHeight);
             if (newWidth > 0 && newHeight > 0)
                 ResizeBackBuffer(s, newWidth, newHeight, s.Dpi);
             s.PhysicalWidth = Math.Max(0, newWidth);
@@ -4299,16 +4328,15 @@ namespace deskmonitor
         // Width/Height become the target. Those are rounded UP so the window never clips the
         // grid at fractional DPI scaling (125%, 175%). A 0 in the layout-driven dimension =
         // the every-metric-off stub (the caller keeps the old buffers).
-        private static void ComputeTargetSize(int mask, GpuTaskbarContent gpuContent, bool vertical, uint dpi, int bandW, int bandH,
-            bool compact, int[] itemOrder, PluginSnapshot pluginGeometry, out int width, out int height)
+        private void ComputeTargetSize(bool vertical, uint dpi, int bandW, int bandH, out int width, out int height)
         {
             if (!vertical)
             {
-                width = DpiScaleInt((int)ComputeLayout(mask, gpuContent, false, 0f, compact, itemOrder, pluginGeometry).Width, dpi);
+                width = DpiScaleInt((int)GetLayout(false, 0f).Width, dpi);
                 height = bandH;
                 return;
             }
-            var l = ComputeLayout(mask, gpuContent, true, VerticalAvailWidth(bandW, dpi), compact, itemOrder, pluginGeometry);
+            var l = GetLayout(true, VerticalAvailWidth(bandW, dpi));
             width = l.Width > 0f ? DpiScaleCeil(l.Width, dpi) : 0;
             height = l.Height > 0f ? DpiScaleCeil(l.Height, dpi) : 0;
         }
@@ -4478,6 +4506,7 @@ namespace deskmonitor
                         if (!s.Hovered.Equals(hov))
                         {
                             s.Hovered = hov;
+                            ArmPluginTip(hwnd, s);
                             Draw(s);
                         }
 
@@ -4538,6 +4567,7 @@ namespace deskmonitor
                     if (s != null)
                     {
                         s.TrackingMouse = false;
+                        HidePluginTip(hwnd, s);
                         if (s.Hovered.Slot >= 0)
                         {
                             s.Hovered = OverlayDetailTarget.None;
@@ -4571,6 +4601,7 @@ namespace deskmonitor
                     // coords — the window moves under the pointer, so the offset is what stays
                     // constant). The click/drag decision waits for the move.
                     var ds = StateOf(hwnd);
+                    if (ds != null) HidePluginTip(hwnd, ds);
                     if (ds != null && ds.Floating && WindowInterop.GetCursorPos(out var grab))
                     {
                         // 贴边隐藏: a press during a slide ends it FIRST (the grab offset
@@ -4674,7 +4705,12 @@ namespace deskmonitor
 
                 case WindowInterop.WM_RBUTTONUP:
                 {
-                    StateOf(hwnd)?.RightClickRequested?.Invoke();
+                    var menuState = StateOf(hwnd);
+                    if (menuState != null)
+                    {
+                        HidePluginTip(hwnd, menuState);
+                        menuState.RightClickRequested?.Invoke();
+                    }
                     return IntPtr.Zero;
                 }
 
@@ -4892,11 +4928,24 @@ namespace deskmonitor
 
                 case WindowInterop.WM_TIMER:
                 {
+                    if (wParam == (IntPtr)TIMER_ID_PLUGIN_TIP)
+                    {
+                        WindowInterop.KillTimer(hwnd, (IntPtr)TIMER_ID_PLUGIN_TIP);
+                        var tipState = StateOf(hwnd);
+                        if (tipState != null) ShowPluginTip(hwnd, tipState);
+                        return IntPtr.Zero;
+                    }
                     // 贴边隐藏's slide step (armed only while a slide is in flight —
                     // StartFloatSlide / StepFloatSlide).
                     if (wParam == (IntPtr)TIMER_ID_FLOAT_SLIDE)
                     {
                         StepFloatSlide(hwnd, StateOf(hwnd));
+                        return IntPtr.Zero;
+                    }
+                    if (wParam == (IntPtr)TIMER_ID_PLUGIN_MOTION)
+                    {
+                        var iconState = StateOf(hwnd);
+                        if (iconState?.PluginMotion == true) Draw(iconState);
                         return IntPtr.Zero;
                     }
                     if (wParam == (IntPtr)TIMER_ID_POS)
@@ -5092,11 +5141,14 @@ namespace deskmonitor
             WindowInterop.KillTimer(hwnd, (IntPtr)TIMER_ID);
             WindowInterop.KillTimer(hwnd, (IntPtr)TIMER_ID_POS);
             WindowInterop.KillTimer(hwnd, (IntPtr)TIMER_ID_FLOAT_SLIDE);
+            WindowInterop.KillTimer(hwnd, (IntPtr)TIMER_ID_PLUGIN_MOTION);
+            WindowInterop.KillTimer(hwnd, (IntPtr)TIMER_ID_PLUGIN_TIP);
             IntPtr ptr = WindowInterop.GetWindowLongPtr(hwnd, WindowInterop.GWLP_USERDATA);
             if (ptr != IntPtr.Zero)
             {
                 var handle = GCHandle.FromIntPtr(ptr);
                 var s = handle.Target as RenderState;
+                s?.PluginTip?.Dispose();
                 // The pipeline may be mid-rebuild (or half-built after a failed init):
                 // ReleaseDeviceResources disposes whatever exists and tolerates a dead
                 // device, and the handle is freed even if something in there throws.
@@ -5202,8 +5254,7 @@ namespace deskmonitor
         // trailing hole) hits nothing.
         private static OverlayDetailTarget HitTestDetail(RenderState s, int x, int y)
         {
-            var layout = ComputeLayout(s.Owner._samplingEnabledMask, s.Owner._gpuTaskbarContent, s.Vertical,
-                s.AvailWidthDip, s.Owner._compactLayout, s.Owner._itemOrder, s.Owner._pluginGeometry);
+            var layout = s.Owner.GetLayout(s.Vertical, s.AvailWidthDip);
             if (layout.Vertical)
             {
                 if (x < 0 || y < 0) return OverlayDetailTarget.None;
@@ -5227,7 +5278,8 @@ namespace deskmonitor
                 if (x < left || x >= right) continue;
 
                 int midPhys = s.PhysicalHeight / 2;
-                return layout.DetailAt(g * 2 + (y < midPhys ? 0 : 1));
+                int pos = g * 2;
+                return layout.DetailAt(pos + (y < midPhys || layout.IsCenteredSingleRow(pos) ? 0 : 1));
             }
             return OverlayDetailTarget.None;
         }
@@ -5263,6 +5315,12 @@ namespace deskmonitor
             public IComObject<IDWriteTextFormat> NetFormat;   // flush-right (TRAILING), for the net rates
             public IComObject<IDWriteTextFormat> StripLabelFormat;   // vertical two-line form: 11px, CENTRED
             public IComObject<IDWriteTextFormat> PluginIconFormat;
+            public IComObject<IDWriteTextFormat> PluginBadgeFormat;
+            public NativePluginTip PluginTip;
+            public IComObject<ID2D1Brush> PluginStatusBrush;
+            public bool PluginMotion;
+            public readonly Dictionary<string, IComObject<ID2D1PathGeometry>[]> PluginPaths =
+                new Dictionary<string, IComObject<ID2D1PathGeometry>[]>(StringComparer.Ordinal);
             public IComObject<IDWriteTextFormat> BatteryRingIconFormat;
             public IComObject<IDWriteTextFormat> BatterySmallRingIconFormat;
             public IComObject<IDWriteTextFormat> StripValueFormat;   // vertical two-line form: 13px, CENTRED

@@ -16,7 +16,7 @@ namespace deskmonitor
 
         internal static void Prepare(OfficialReleases.Package package)
         {
-            if (package.Version <= VersionInfo.CurrentVersion) throw new InvalidOperationException("仅可安装较新的版本。");
+            if (!VersionInfo.IsNewerStable(package.Version)) throw new InvalidOperationException("仅可安装较新的版本。");
             using (var current = Process.GetCurrentProcess())
             {
                 string target = current.MainModule.FileName;
@@ -48,7 +48,7 @@ namespace deskmonitor
         internal static int Apply(string[] args)
         {
             if (args.Length != 5 || !int.TryParse(args[1], out int parentId) || !ValidToken(args[2])
-                || !Version.TryParse(args[4], out var version) || version <= VersionInfo.CurrentVersion) return 1;
+                || !Version.TryParse(args[4], out var version) || !VersionInfo.IsNewerStable(version)) return 1;
 
             string token = args[2];
             string staging = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);

@@ -528,8 +528,9 @@ locals. `SetTarget(null)` alone drops only the context's reference.
 
 ## 33. 更新检测
 
-`src/OfficialReleases.cs` reads the GitHub release for DeskMonitor. The app compares the tag
-against the version baked from the csproj. The startup check retries one unreachable connection
+`src/OfficialReleases.cs` reads the latest stable GitHub release for DeskMonitor. Preview builds
+show their full version in About and can update to the stable release with the same numeric version.
+The startup check retries one unreachable connection
 after five minutes and reads the live setting again. A manual check reports failures in the UI.
 
 The release asset must match its published size and SHA-256, using the GitHub digest or
@@ -1326,3 +1327,17 @@ Window / Popup 模板、预热窗口、设置窗口和不可见菜单宿主正�
 最终也没有保留任何“第二次启动跳过 UAC”的规避逻辑。验证用外部 `cmd.exe /c exit` 的 runas
 触发 UAC 并取消：设置滚动/切换与任务栏右键均保持正常。不得仅为阴影或动画性能重新打开
 此开关；要恢复必须先证明当前 WPF/runtime 已解决该 display-reset 缺陷。
+
+## 49. Pivot 标签页不需要 TabView 的几何辅助
+
+*`src/App.xaml`（`DeskMonitorPivotTabItemStyle`）、设置和指标详情的 Pivot 标签页*
+
+2026-12-10 打开设置时出现 `BroadcastLoadedEvent` 空引用。同期原生诊断记录多次在
+`TabItemHelper.OnLoaded` → `UpdateTabGeometry` 中读取空指针。这一段在 iNKORE 0.10.2.1
+直接读取 `((HwndSource)PresentationSource.FromVisual(tabItem)).CompositionTarget.TransformToDevice`。
+窗口加载或尺寸变化时，源或渲染目标可能尚未就绪。该方法内部捕获异常，所以仅凭这段
+诊断不能断定随后 WPF 广播中的未处理异常是同一次抛出。
+
+Pivot 模板不使用 `TabGeometry`、关闭按钮或 TabView 标题提示。共享样式继承库中的 Pivot
+样式，并关闭 `TabItemHelper.IsEnabled` 来跳过它的 `Loaded` 和 `SizeChanged` 处理。
+显式标签与从数据生成的标签使用同一规则，避免重新引入这条路径。

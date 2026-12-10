@@ -24,8 +24,8 @@ A Windows taskbar widget: a self-drawn taskbar overlay (default CPU/内存, 磁�
 window on click. WPF on .NET
 Framework 4.8. **No main window**; the only persistent UI is that overlay — optionally detached
 into a free-floating card widget (设置 → 外观 → 悬浮模式, gotchas §36). The process stays alive via
-`ShutdownMode="OnExplicitShutdown"`; exit is via the overlay's right-click menu. The host loads plugin manifests and receives readings from separate
-processes through [the plugin API](docs/plugin-api.md).
+`ShutdownMode="OnExplicitShutdown"`; exit is via the overlay's right-click menu. The host reads
+plugin metrics and launches interactive plugin windows through [the plugin API](docs/plugin-api.md).
 
 ## Build & run
 
@@ -117,7 +117,7 @@ whether iNKORE.UI.WPF.Modern ships a component for it**. Local checkouts (use th
 `D:\ai-ref\UI.WPF.Modern` (source + samples), `D:\ai-ref\Documentation`. The project tracks NuGet
 **0.10.2.1** and the checkout matches — beware version drift. Quirks, each documented at its site:
 TabControl's strip "+" and per-tab "×" default VISIBLE; plain switchers use
-`TabControlPivotStyle`/`TabItemPivotStyle` (the default is an opaque TabView lookalike, wrong on
+`TabControlPivotStyle`/`DeskMonitorPivotTabItemStyle` (the default is an opaque TabView lookalike, wrong on
 acrylic); the Pivot hit-test flaw (invisible PreviousButton swallows first-tab clicks) needs
 `PivotNavButtonFix.Apply`.
 
@@ -195,6 +195,7 @@ statement is a comment at the code site named there. Companion: [`settings-plumb
 42. **经典任务栏(Win10)下覆盖层自画不透明底色** — 被 `WS_CLIPCHILDREN` 冻住的残影擦不掉、只能遮盖（`CardBrush` alpha 恒 1 全幅填充）；底色每 tick 采样 `SampleTaskbarBackdropColor`（3-tick 稳定期）；Win11 保持全透明。
 43. **窗口死后必须退出消息循环；僵尸要自愈** — 裸 `WM_NCDESTROY` 也 teardown+quit；foreign calls 走有界 worker（`SetParent` inline）；entry 清理 worker/trace；watchdog 5s 唤醒、45s 重启。
 48. **UAC/锁屏后 WPF 不渲染 = 多窗口 BitmapCache 缺陷** — 首个窗口前设 `ShadowAssist.UseBitmapCache=false`；触屏临时缓存也走此开关，禁止单独恢复。
+49. **Pivot 禁用 TabView 几何辅助** — `DeskMonitorPivotTabItemStyle` 关闭 `TabItemHelper.IsEnabled`，避免 `Loaded`/`SizeChanged` 提前读取 `HwndSource.CompositionTarget`。
 
 ## Useful external references
 

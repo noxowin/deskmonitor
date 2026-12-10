@@ -623,10 +623,19 @@ namespace deskmonitor
         }
 
         // ---------- Focus loss → hide (event-driven; no polling) ----------
+        private bool _choosingPluginFiles;
+
+        internal bool PickPluginFiles(Microsoft.Win32.OpenFileDialog dialog)
+        {
+            _choosingPluginFiles = true;
+            try { return dialog.ShowDialog(this) == true; }
+            finally { _choosingPluginFiles = false; }
+        }
+
         private void Window_Deactivated(object sender, EventArgs e)
         {
             // A pinned window keeps living on focus loss — it closes via its ✕ button.
-            if (_dismissed || IsPinned) return;
+            if (_dismissed || IsPinned || _choosingPluginFiles) return;
             _dismissed = true;
             _owner?.RequestDeselect(_selection);
             Close();

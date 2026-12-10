@@ -11,6 +11,7 @@
 | iNKORE.UI.WPF 1.2.8 | [LGPL-2.1-or-later](licenses/iNKORE.UI.WPF.txt) · [源码](https://github.com/iNKORE-NET/UI.WPF/tree/v1.2.8) |
 | iNKORE.UI.WPF.Modern 0.10.2.1（含 Controls 程序集） | [上游许可](licenses/iNKORE.UI.WPF.Modern.txt) · [源码](https://github.com/iNKORE-NET/UI.WPF.Modern) · [NuGet 包](https://www.nuget.org/packages/iNKORE.UI.WPF.Modern/0.10.2.1) |
 | YamlDotNet 16.3.0 | [MIT](licenses/YamlDotNet.txt) · [源码](https://github.com/aaubry/YamlDotNet/tree/ae480660f4fb26f3eb0b41c1d1fcf21c0e9d9e73) |
+| Gravity UI broadcast-signal 图标 | [MIT](licenses/GravityUI.Icons.txt) · [SVG 源码](https://github.com/gravity-ui/icons/blob/main/svgs/broadcast-signal.svg) |
 | Fody 6.8.0、Costura.Fody 5.7.0 | [Fody 许可](licenses/Fody.txt) · [Costura 许可](licenses/Costura.Fody.txt) · [Costura 源码](https://github.com/Fody/Costura) |
 | .NET 兼容性组件 | [Microsoft 许可](licenses/Microsoft.NET.txt) · [第三方声明](licenses/Microsoft.NET.ThirdParty.txt) |
 

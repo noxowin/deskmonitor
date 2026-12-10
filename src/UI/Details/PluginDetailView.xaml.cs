@@ -31,6 +31,10 @@ namespace deskmonitor
             if (_hasSnapshot && ReferenceEquals(section, _previous)) return;
             _hasSnapshot = true;
             _previous = section;
+            bool devices = section?.Plugin.Manifest.DevicePanel == true;
+            OpenPlugin.SetPlugin(devices ? null : section?.Plugin);
+            PanelSettings.SetPlugin(devices ? section.Plugin : null);
+            DevicePanel.Refresh(section);
             if (section?.BatteryOptions != null || _target.DeviceId != null || _target.IsOverflow || (_battery != null && section == null))
             {
                 if (_battery == null)
@@ -48,14 +52,14 @@ namespace deskmonitor
             else
             {
                 BatteryHost.Visibility = Visibility.Collapsed;
-                ReadingsScroll.Visibility = Visibility.Visible;
-                Readings.Refresh(section);
+                ReadingsScroll.Visibility = devices ? Visibility.Collapsed : Visibility.Visible;
+                Readings.Refresh(devices ? null : section);
                 if (section != null) TitleText.Text = section.Name;
             }
             string status = section?.Status;
             if (string.IsNullOrEmpty(status) && _target.DeviceId == null && (section?.DetailRows.Count ?? 0) == 0) status = "暂无数据";
             StatusText.Text = status;
-            StatusText.Visibility = string.IsNullOrEmpty(status) ? Visibility.Collapsed : Visibility.Visible;
+            StatusText.Visibility = devices || string.IsNullOrEmpty(status) ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 }

@@ -4,6 +4,9 @@ obj/
 .build/
 outputs/
 
+# Private, locally built plugins
+/extensions/local/
+
 # IDE / editor
 .vs/
 .vscode/

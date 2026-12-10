@@ -12,9 +12,9 @@
          it (VersionInfo.Current reads the latter at runtime). The host release tag follows
          this property. src\Properties\AssemblyInfo.cs keeps only what the SDK does
          NOT generate (the WPF ThemeInfo attribute, ComVisible). -->
-    <Version>0.4.1</Version>
+    <Version>0.4.2-preview.1</Version>
     <!-- The SDK stamps InformationalVersion with the commit hash unless this is off —
-         关于页/更新检测需要纯净的 "1.0.0"。 -->
+         关于页显示与发布标签一致的版本（含可选预览后缀）。 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Win32 FileDescription 来自 AssemblyTitle 属性（不是 NuGet 的 <Title>）。 -->
     <AssemblyTitle>DeskMonitor</AssemblyTitle>

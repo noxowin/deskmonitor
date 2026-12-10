@@ -31,7 +31,7 @@ namespace deskmonitor
             try
             {
                 var release = await Task.Run(OfficialReleases.LatestApp);
-                if (release.Version <= VersionInfo.CurrentVersion)
+                if (!VersionInfo.IsNewerStable(release.Version))
                 {
                     Logger.Info($"DeskMonitor 更新：当前 {VersionInfo.Current}，官方发布 {release.Tag}");
                     if (manual) ShowMessage(owner, $"当前版本 {VersionInfo.Current} 已是最新。", MessageBoxImage.Information);

@@ -5,11 +5,10 @@ namespace deskmonitor
 {
     /// <summary>
     /// The single source of truth for the user-facing version:
-    /// <c>&lt;Version&gt;</c> in DeskMonitor.csproj ("1.0.0"), which the SDK bakes into the
+    /// <c>&lt;Version&gt;</c> in DeskMonitor.csproj, which the SDK bakes into the
     /// generated <c>AssemblyInformationalVersion</c> attribute this class reads.
-    /// Shown in 设置 → 关于, compared against release tags by <see cref="UpdateChecker"/>,
-    /// and release.yml FAILS the publish pipeline when the pushed tag v&lt;X&gt; ≠ &lt;X&gt;
-    /// there — the three can never drift apart. Bump it together with the release tag.
+    /// Shown in 设置 → 关于 and compared against stable releases by <see cref="UpdateChecker"/>.
+    /// Bump it together with the release tag.
     /// </summary>
     public static class VersionInfo
     {
@@ -20,8 +19,14 @@ namespace deskmonitor
             ?? typeof(VersionInfo).Assembly.GetName().Version?.ToString()   // fallback: AssemblyVersion
             ?? "0.0.0";
 
-        /// <summary><see cref="Current"/> parsed for comparison (unparsable → 0.0.0).</summary>
+        private static readonly int PrereleaseSuffix = Current.IndexOf('-');
+
+        /// <summary>The numeric part of the version, e.g. 0.4.2 for 0.4.2-preview.1.</summary>
         public static readonly Version CurrentVersion =
-            Version.TryParse(Current, out Version v) ? v : new Version(0, 0, 0);
+            Version.TryParse(PrereleaseSuffix < 0 ? Current : Current.Substring(0, PrereleaseSuffix),
+                out Version version) ? version : new Version(0, 0, 0);
+
+        internal static bool IsNewerStable(Version version) => version > CurrentVersion
+            || (version == CurrentVersion && PrereleaseSuffix >= 0);
     }
 }

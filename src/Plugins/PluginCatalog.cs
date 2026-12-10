@@ -33,7 +33,8 @@ namespace deskmonitor
         public bool SameFile(InstalledPlugin other) => Exe == other.Exe
             && Manifest.Version == other.Manifest.Version && LastWriteTimeUtc == other.LastWriteTimeUtc
             && FileLength == other.FileLength && Name == other.Name
-            && Manifest.IntervalSeconds == other.Manifest.IntervalSeconds;
+            && Manifest.IntervalSeconds == other.Manifest.IntervalSeconds && Manifest.LiveStatus == other.Manifest.LiveStatus
+            && Manifest.DevicePanel == other.Manifest.DevicePanel;
     }
 
     internal sealed class PluginCatalog
@@ -247,6 +248,7 @@ namespace deskmonitor
                 || string.IsNullOrWhiteSpace(manifest.Name) || manifest.Name.Length > 60
                 || !Version.TryParse(manifest.Version, out _) || manifest.IntervalSeconds < 5 || manifest.IntervalSeconds > 3600
                 || manifest.Description?.Length > 500 || manifest.InputFileLabel?.Length > 60
+                || (manifest.OpenLabel != null && (string.IsNullOrWhiteSpace(manifest.OpenLabel) || manifest.OpenLabel.Length > 60))
                 || manifest.InputFileName != null && !InputFile.IsMatch(manifest.InputFileName))
                 throw new InvalidDataException(name + " 字段无效");
             return manifest;

@@ -14,8 +14,42 @@
                         <ColumnDefinition Width="Auto" MaxWidth="125" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding Row.Glyph}" FontFamily="Segoe MDL2 Assets"
-                               VerticalAlignment="Center" />
+                    <Grid VerticalAlignment="Center" HorizontalAlignment="Left">
+                        <TextBlock Text="{Binding Row.Glyph}" FontFamily="Segoe MDL2 Assets">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Row.Symbol}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Viewbox Width="16" Height="16">
+                            <Viewbox.Style>
+                                <Style TargetType="Viewbox">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Row.Symbol}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Viewbox.Style>
+                            <ItemsControl ItemsSource="{Binding Row.Symbol.Layers}" Width="48" Height="48">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><Grid /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Path Data="{Binding Shape}" Opacity="{Binding Opacity}" Stretch="None"
+                                              Fill="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Viewbox>
+                    </Grid>
                     <StackPanel Grid.Column="1" Margin="0,0,8,0">
                         <TextBlock Text="{Binding Row.Label}" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding Row.Detail}" FontSize="12" TextWrapping="Wrap"
