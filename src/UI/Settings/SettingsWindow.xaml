@@ -33,45 +33,6 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="1,16,0,12" />
         </Style>
-        <Style x:Key="AccentSwatchStyle" TargetType="ListBoxItem">
-            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
-            <Setter Property="ToolTip" Value="{Binding Name}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <StackPanel>
-                            <Border x:Name="SwatchFrame" Width="38" Height="38" Margin="2"
-                                    Background="Transparent" BorderThickness="2" CornerRadius="8">
-                                <Border Margin="3" CornerRadius="4" Background="{Binding Brush}"
-                                        BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
-                                        BorderThickness="1" />
-                            </Border>
-                            <TextBlock x:Name="SystemSwatchLabel" Text="系统" Visibility="Hidden"
-                                       FontSize="11" HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="SwatchFrame" Property="Background"
-                                        Value="{DynamicResource ControlFillColorSecondaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="SwatchFrame" Property="Background"
-                                        Value="{DynamicResource ControlFillColorSecondaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="SwatchFrame" Property="BorderBrush"
-                                        Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                            </Trigger>
-                            <DataTrigger Binding="{Binding Id}" Value="{x:Null}">
-                                <Setter TargetName="SystemSwatchLabel" Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </Window.Resources>
 
     <!-- Window.Foreground (set above): unset TextBlocks/FontIcons inherit the theme color
@@ -232,26 +193,38 @@
                             </ComboBox>
                         </ui:SettingsCard>
 
-                        <ui:SettingsCard Header="强调色" Margin="0,0,0,4">
-                            <StackPanel>
-                                <ListBox x:Name="AccentSwatches" Background="Transparent" BorderThickness="0"
-                                         Padding="0" MinWidth="0" SelectionMode="Single"
-                                         AutomationProperties.Name="强调色色板"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                                         ItemContainerStyle="{StaticResource AccentSwatchStyle}"
-                                         SelectionChanged="AccentSwatches_SelectionChanged">
-                                    <ListBox.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel />
-                                        </ItemsPanelTemplate>
-                                    </ListBox.ItemsPanel>
-                                </ListBox>
-                                <TextBlock x:Name="SystemAccentCaption" Margin="4,3,0,0"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
+                        <ui:SettingsCard Header="强调色" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch"
+                                         Margin="0,0,0,4">
+                            <local:AccentColorPicker x:Name="AccentPicker" Margin="0,8,0,0" />
                         </ui:SettingsCard>
+
+                        <ui:SettingsExpander Header="详细面板" Margin="0,0,0,4">
+                            <ui:SettingsExpander.Items>
+                                <ui:SettingsCard Header="背景不透明度" Description="可固定一个详细面板，边看边调。">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Slider x:Name="DetailOpacitySlider" Width="140" Margin="0,0,8,0"
+                                                Minimum="40" Maximum="100" SmallChange="1" LargeChange="5"
+                                                IsSnapToTickEnabled="True" TickFrequency="1"
+                                                local:TouchDragScrollViewer.TouchDragExcluded="True"
+                                                AutomationProperties.Name="详细面板背景不透明度"
+                                                ValueChanged="DetailOpacitySlider_ValueChanged" />
+                                        <TextBlock x:Name="DetailOpacityText" MinWidth="42" TextAlignment="Right"
+                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </ui:SettingsCard>
+                                <ui:SettingsCard Header="面板宽度">
+                                    <ComboBox x:Name="DetailWidthCombo" MinWidth="112" AutomationProperties.Name="详细面板宽度"
+                                              SelectionChanged="DetailWidthCombo_SelectionChanged">
+                                        <ComboBoxItem Content="标准" />
+                                        <ComboBoxItem Content="宽" />
+                                        <ComboBoxItem Content="更宽" />
+                                    </ComboBox>
+                                </ui:SettingsCard>
+                                <ui:SettingsCard Header="恢复详细面板默认外观">
+                                    <Button Content="恢复默认" Click="ResetDetailAppearance_Click" />
+                                </ui:SettingsCard>
+                            </ui:SettingsExpander.Items>
+                        </ui:SettingsExpander>
 
                         <!-- 靠左显示: the switch lives in the expander's content area; its only
                              sub-setting (靠左位置) is an item inside, enabled only while on.

@@ -13,7 +13,6 @@
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         SizeToContent="Height"
-        Width="360"
         Title="Detail"
         Deactivated="Window_Deactivated"
         Closing="Window_Closing">

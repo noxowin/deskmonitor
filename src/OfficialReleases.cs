@@ -158,8 +158,10 @@ namespace deskmonitor
             var bundled = new[] { ("device-power", "0.1.0"), ("day-progress", "0.1.0"), ("peripheral-battery", "0.2.1") };
             try
             {
-                var app = Get<Release>(AppRepository, "latest");
-                if (app?.Stable == true)
+                // v0.4.0 was the last host release with plugin assets. Use that fixed
+                // tag to preserve existing downloads when the next host release ships.
+                var app = Get<Release>(AppRepository, "tags/v0.4.0");
+                if (app?.Stable == true && app.Tag == "v0.4.0")
                 {
                     foreach (var asset in app.Assets ?? Array.Empty<Asset>())
                     {
@@ -177,7 +179,7 @@ namespace deskmonitor
                 // The first release predates the version labels on bundled assets.
                 if (bundled.Any(plugin => !items.ContainsKey(plugin.Item1)))
                 {
-                    var first = app?.Tag == "v0.3.0" ? app : Get<Release>(AppRepository, "tags/v0.3.0");
+                    var first = Get<Release>(AppRepository, "tags/v0.3.0");
                     if (first?.Stable == true && first.Tag == "v0.3.0")
                         foreach (var (slug, version) in bundled)
                         {

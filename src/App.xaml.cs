@@ -443,7 +443,8 @@ namespace deskmonitor
                 return;
             }
 
-            _detail = new DetailWindow(source, _sampling, ChangePluginRowVisibility, CreateBatteryPanelActions());
+            _detail = new DetailWindow(source, _sampling, ChangePluginRowVisibility, CreateBatteryPanelActions(),
+                _config.DetailBackgroundOpacity, _config.DetailPanelWidth);
             _detail.PinStateChanged += OnDetailPinStateChanged;
             _detail.SizeChanged += (s, e) => ScheduleDetailKeepOut();
             _detail.LocationChanged += (s, e) => ScheduleDetailKeepOut();
@@ -753,6 +754,8 @@ namespace deskmonitor
                 SupportsSnapToStart(displays, _config.TaskbarDisplays), displays, _config.TaskbarDisplays, OnTaskbarDisplaysChanged,
                 StartupTask.IsEnabled(), OnAutoStartChanged,
                 ThemeIndexOf(_config.Theme), OnThemeChanged, _config.AccentColor, OnAccentChanged,
+                DetailWindow.NormalizeOpacity(_config.DetailBackgroundOpacity), OnDetailOpacityChanged,
+                DetailWindow.NormalizeWidth(_config.DetailPanelWidth), OnDetailWidthChanged,
                 _config.CompactLayout == true, OnCompactLayoutChanged,
                 _config.ShowSeparators != false, OnShowSeparatorsChanged,
                 _pluginOrder.Resolve(_config.DisplayOrder, _config.ItemOrder),
@@ -935,6 +938,27 @@ namespace deskmonitor
         {
             _taskbars.SetFloatingOpacity(opacity);
             _config.FloatingOpacity = opacity < 0.999 ? opacity : (double?)null;
+            SaveOpacityAfterDrag();
+        }
+
+        private void OnDetailOpacityChanged(int opacity)
+        {
+            _config.DetailBackgroundOpacity = opacity == DetailWindow.DefaultBackgroundOpacity ? (int?)null : opacity;
+            _detail?.SetBackgroundOpacity(opacity);
+            foreach (var window in _pinned) window.SetBackgroundOpacity(opacity);
+            SaveOpacityAfterDrag();
+        }
+
+        private void OnDetailWidthChanged(int width)
+        {
+            _config.DetailPanelWidth = width == DetailWindow.StandardPanelWidth ? (int?)null : width;
+            _detail?.SetPanelWidth(width);
+            foreach (var window in _pinned) window.SetPanelWidth(width);
+            TrySaveConfig();
+        }
+
+        private void SaveOpacityAfterDrag()
+        {
             if (_configSaveDebounce == null)
             {
                 _configSaveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -948,8 +972,8 @@ namespace deskmonitor
             _configSaveDebounce.Start();
         }
 
-        // The 透明度 slider's yaml-write debounce (see OnFloatingOpacityChanged). A fired
-        // timer outlives the settings window on purpose: the last dragged value still lands.
+        // Both background-opacity sliders share the pending YAML write. Closing settings
+        // leaves the timer alive so the last dragged value is saved.
         private DispatcherTimer _configSaveDebounce;
 
         // ---------- 设置: 开机自启动 / 主题 / 采样间隔 ----------
@@ -1003,10 +1027,10 @@ namespace deskmonitor
         {
             _detail?.ApplyTheme();
             foreach (var window in _pinned) window.ApplyTheme();
-            _settings?.RefreshPluginTheme();
+            _settings?.RefreshTheme();
         }
 
-        private void ApplyAccentSetting() => ThemeManager.Current.AccentColor = AccentPalette.PresetColor(_config.AccentColor);
+        private void ApplyAccentSetting() => ThemeManager.Current.AccentColor = AccentPalette.ResolveColor(_config.AccentColor);
 
         // 采样间隔 combo: persist (1000ms stays implicit in the yaml) and re-arm the
         // taskbar overlay's timer.

@@ -45,8 +45,8 @@ namespace deskmonitor
         private readonly Action<IReadOnlyList<TaskbarDisplaySelection>> _displaySelectionChanged;
         private readonly Action<bool> _autoStartChanged;
         private readonly Action<int> _themeChanged;           // 0=跟随系统 1=浅色 2=深色
-        private readonly Action<string> _accentChanged;
-        private readonly SolidColorBrush _systemAccentBrush = new SolidColorBrush();
+        private readonly Action<int> _detailOpacityChanged;
+        private readonly Action<int> _detailWidthChanged;
         private readonly Func<Window, System.Threading.Tasks.Task> _checkUpdate;
         private readonly Action<bool> _updateCheckChanged;
         private readonly Action<bool> _compactChanged;        // 紧凑模式 (the item pitch)
@@ -190,6 +190,7 @@ namespace deskmonitor
             Action<IReadOnlyList<TaskbarDisplaySelection>> displaySelectionChanged,
             bool autoStartOn, Action<bool> autoStartChanged,
             int themeIndex, Action<int> themeChanged, string accent, Action<string> accentChanged,
+            int detailOpacity, Action<int> detailOpacityChanged, int detailWidth, Action<int> detailWidthChanged,
             bool compactLayout, Action<bool> compactLayoutChanged,
             bool showSeparators, Action<bool> showSeparatorsChanged,
             IReadOnlyList<int> itemOrder, IReadOnlyList<int> defaultItemOrder,
@@ -224,7 +225,8 @@ namespace deskmonitor
             _displaySelectionChanged = displaySelectionChanged;
             _autoStartChanged = autoStartChanged;
             _themeChanged = themeChanged;
-            _accentChanged = accentChanged;
+            _detailOpacityChanged = detailOpacityChanged;
+            _detailWidthChanged = detailWidthChanged;
             _checkUpdate = checkUpdate;
             _updateCheckChanged = updateCheckChanged;
             UpdateCheckSwitch.IsOn = updateCheckOn;
@@ -275,7 +277,12 @@ namespace deskmonitor
             PopulateDisplayPicker(displays, selectedDisplays);
             AutoStartSwitch.IsOn = autoStartOn;
             ThemeCombo.SelectedIndex = themeIndex < 0 || themeIndex > 2 ? 0 : themeIndex;
-            InitializeAccentSwatches(accent);
+            AccentPicker.LoadColor(accent);
+            AccentPicker.AccentChanged += accentChanged;
+            DetailOpacitySlider.Value = detailOpacity;
+            DetailOpacityText.Text = $"{detailOpacity}%";
+            DetailWidthCombo.SelectedIndex = detailWidth == DetailWindow.ExtraWidePanelWidth ? 2
+                : detailWidth == DetailWindow.WidePanelWidth ? 1 : 0;
             CompactSwitch.IsOn = compactLayout;
             ShowSeparatorsSwitch.IsOn = showSeparators;
             UpdateItemOrder(itemOrder, defaultItemOrder, pluginNames);
@@ -814,51 +821,26 @@ namespace deskmonitor
             _themeChanged?.Invoke(ThemeCombo.SelectedIndex);
         }
 
-        private void InitializeAccentSwatches(string selectedId)
+        private void DetailOpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            var system = new AccentSwatch(null, "跟随系统强调色", _systemAccentBrush);
-            var choices = new[] { system }.Concat(AccentPalette.Presets.Select(preset =>
-                new AccentSwatch(preset.Id, preset.Name, new SolidColorBrush(preset.Color)))).ToArray();
-            AccentSwatches.ItemsSource = choices;
-            AccentSwatches.SelectedItem = choices.FirstOrDefault(choice => choice.Id == selectedId) ?? system;
-            UpdateSystemAccentPreview();
-            ColorsHelper.Current.SystemAccentColorChanged += OnSystemAccentColorChanged;
-            Closed += (sender, e) => ColorsHelper.Current.SystemAccentColorChanged -= OnSystemAccentColorChanged;
+            if (!_loaded) return;
+            int opacity = (int)e.NewValue;
+            DetailOpacityText.Text = $"{opacity}%";
+            _detailOpacityChanged(opacity);
         }
 
-        private void OnSystemAccentColorChanged(object sender, EventArgs e)
+        private void DetailWidthCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (Dispatcher.CheckAccess()) UpdateSystemAccentPreview();
-            else Dispatcher.BeginInvoke(new Action(UpdateSystemAccentPreview));
+            if (!_loaded || !ReferenceEquals(e.Source, DetailWidthCombo)) return;
+            int width = DetailWidthCombo.SelectedIndex == 2 ? DetailWindow.ExtraWidePanelWidth
+                : DetailWidthCombo.SelectedIndex == 1 ? DetailWindow.WidePanelWidth : DetailWindow.StandardPanelWidth;
+            _detailWidthChanged(width);
         }
 
-        private void UpdateSystemAccentPreview()
+        private void ResetDetailAppearance_Click(object sender, RoutedEventArgs e)
         {
-            var accent = ColorsHelper.Current.SystemAccentColor;
-            _systemAccentBrush.Color = accent;
-            SystemAccentCaption.Text = $"系统强调色  #{accent.R:X2}{accent.G:X2}{accent.B:X2}";
-        }
-
-        private void AccentSwatches_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!_loaded || !ReferenceEquals(e.Source, AccentSwatches)) return;
-            if (AccentSwatches.SelectedItem is AccentSwatch option)
-                _accentChanged?.Invoke(option.Id);
-            else if (e.RemovedItems.Count > 0)
-                AccentSwatches.SelectedItem = e.RemovedItems[0];
-        }
-
-        private sealed class AccentSwatch
-        {
-            public AccentSwatch(string id, string name, Brush brush)
-            {
-                Id = id;
-                Name = name;
-                Brush = brush;
-            }
-            public string Id { get; }
-            public string Name { get; }
-            public Brush Brush { get; }
+            DetailOpacitySlider.Value = DetailWindow.DefaultBackgroundOpacity;
+            DetailWidthCombo.SelectedIndex = 0;
         }
 
         private void FloatingSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -1110,7 +1092,11 @@ namespace deskmonitor
 
         internal void ReloadPlugins() => _pluginManager.ReloadCatalog();
 
-        internal void RefreshPluginTheme() => _pluginManager.ApplyTheme();
+        internal void RefreshTheme()
+        {
+            _pluginManager.ApplyTheme();
+            AccentPicker.ApplyTheme();
+        }
 
         internal void RefreshPluginStatus(PluginSnapshot snapshot) => _pluginManager.RefreshStatus(snapshot);
 

@@ -965,10 +965,9 @@ and an open settings page is pushed back via `SyncFloatingFullscreenHide`.
   第一版就是它，alpha-0 像素在没有 accent 托底时渲染成黑色——整窗像蒙了层黑纱
   （0xCC 的 tint 叠在黑底上），圆角外一圈黑边（同日实机反馈）。分层窗口下圆角是带 AA 的
   真透明，`RootBorder` 的 `CornerRadius=8` + 1px 描边直接生效。
-- 卡片由 WPF 自绘：Win10 下 `RootBorder` 拿共享 tint 常量（`LightAcrylicTint`/`DarkAcrylicTint`，
-  alpha 提到 0xFF —— **不透明**：没有模糊托底时半透明只会读成灰纱，2026-09-30 用户拍板），
-  描边按 `CardBorderAlpha*` 规则（浅色卡黑线 20%、深色卡白线 12%）——与悬浮小组件同一套常量、
-  同一个"无 blur 也要圆角"的取舍（§36）。`ApplyTheme` 按 OS 分流，主题切换两条路径都覆盖。
+- 卡片由 WPF 自绘：Win10 下 `RootBorder` 拿共享 tint 常量（`LightAcrylicTint`/`DarkAcrylicTint`）。
+  默认 alpha 为 0xFF，设置滑块只改变背景和描边的 alpha。描边按 `CardBorderAlpha*` 规则（浅色卡黑线
+  20%、深色卡白线 12%）。`ApplyBackdrop` 按 OS 分流，主题和不透明度变化都覆盖两条路径。
 - `ShowColumn` 定位完成后在 Render 优先级补一刀 `InvalidateVisual()` + `SWP_FRAMECHANGED`：
   即使首帧仍被吞，也会在用户察觉前以最终屏上位置自愈（Win11 不补 —— 不碰在用的路径）。
 

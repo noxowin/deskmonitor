@@ -182,8 +182,10 @@ namespace deskmonitor
         /// at startup and on every settings-page change (App.ApplyThemeSetting).
         /// </summary>
         public AppThemeSetting? Theme { get; set; }
-        /// <summary>Appearance preset identifier, or null to use the live Windows accent.</summary>
+        /// <summary>Accent preset ID or #RRGGBB, or null to use the live Windows accent.</summary>
         public string AccentColor { get; set; }
+        public int? DetailBackgroundOpacity { get; set; }
+        public int? DetailPanelWidth { get; set; }
 
         /// <summary>
         /// Taskbar overlay sampling/refresh cadence in ms (500 / 1000 / 2000 from the

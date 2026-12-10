@@ -1,0 +1,88 @@
+<UserControl x:Class="deskmonitor.AccentColorPicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:deskmonitor"
+             xmlns:picker="clr-namespace:iNKORE.UI.WPF.ColorPicker;assembly=iNKORE.UI.WPF">
+    <StackPanel MaxWidth="560" HorizontalAlignment="Stretch">
+        <DockPanel Margin="0,0,0,8">
+            <Button x:Name="SystemButton" DockPanel.Dock="Right" Click="UseSystem_Click"
+                    Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="跟随 Windows 强调色">
+                <StackPanel Orientation="Horizontal">
+                    <Border x:Name="SystemChip" Width="13" Height="13" CornerRadius="3" Margin="0,0,6,0"
+                            VerticalAlignment="Center" BorderThickness="1"
+                            BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
+                    <TextBlock Text="跟随 Windows" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Border x:Name="AppliedChip" DockPanel.Dock="Left" Width="24" Height="24" CornerRadius="5"
+                    BorderThickness="1" BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                    Margin="0,0,8,0" VerticalAlignment="Center" />
+            <TextBlock x:Name="AppliedColorText" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </DockPanel>
+
+        <TabControl x:Name="PickerTabs" Style="{DynamicResource TabControlPivotStyle}">
+            <TabItem Header="色板" Style="{DynamicResource TabItemPivotStyle}">
+                <ListBox x:Name="Swatches" Margin="0,6,0,4" Background="Transparent"
+                         AutomationProperties.Name="强调色色板" SelectionChanged="Swatches_SelectionChanged">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox"><ItemsPresenter /></ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="10" /></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Label}" />
+                            <Setter Property="ToolTip" Value="{Binding Label}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Ring" Background="Transparent" BorderThickness="2"
+                                                Margin="1" CornerRadius="6" SnapsToDevicePixels="True">
+                                            <Border Background="{Binding Brush}" Height="24" Margin="1" CornerRadius="3"
+                                                    BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </TabItem>
+            <TabItem Header="光谱" Style="{DynamicResource TabItemPivotStyle}">
+                <picker:SquarePicker Width="220" Height="220" Margin="0,8" HorizontalAlignment="Left" PickerType="HSV"
+                                     local:TouchDragScrollViewer.TouchDragExcluded="True"
+                                     SelectedColor="{Binding DraftColor, RelativeSource={RelativeSource AncestorType=local:AccentColorPicker}, Mode=TwoWay}" />
+            </TabItem>
+            <TabItem Header="滑块" Style="{DynamicResource TabItemPivotStyle}">
+                <picker:ColorSliders Margin="0,8" ShowAlpha="False"
+                                     local:TouchDragScrollViewer.TouchDragExcluded="True"
+                                     SelectedColor="{Binding DraftColor, RelativeSource={RelativeSource AncestorType=local:AccentColorPicker}, Mode=TwoWay}" />
+            </TabItem>
+        </TabControl>
+
+        <WrapPanel Margin="0,6,0,0">
+            <Border x:Name="DraftChip" Width="28" Height="28" CornerRadius="5" Margin="0,0,8,4"
+                    VerticalAlignment="Center" BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
+            <Label Content="Hex" Target="{Binding ElementName=HexBox}" VerticalAlignment="Center" Margin="0,0,4,4" />
+            <TextBox x:Name="HexBox" MinWidth="98" MaxLength="7" Margin="0,0,8,4" VerticalAlignment="Center"
+                     AutomationProperties.Name="强调色 Hex" TextChanged="HexBox_TextChanged" KeyDown="HexBox_KeyDown" />
+            <Button x:Name="ApplyButton" Content="应用颜色" IsEnabled="False" Margin="0,0,0,4"
+                    VerticalAlignment="Center" Click="Apply_Click" />
+        </WrapPanel>
+        <TextBlock x:Name="HexError" Text="请输入六位 Hex 色值，例如 #7642BA。" Visibility="Collapsed" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+    </StackPanel>
+</UserControl>

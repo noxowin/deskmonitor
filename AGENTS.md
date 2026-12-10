@@ -76,6 +76,7 @@ never proves "we never wrote it".
 
 The local host output, independently installable plugin packages and public releases are
 described in [README.md](README.md).
+Follow the [separate release repositories](README.md#发布仓库) for the app and plugins.
 
 ## Architecture (the part that spans files)
 

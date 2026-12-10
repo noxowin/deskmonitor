@@ -4,6 +4,20 @@
 
 可扩展的 Windows 任务栏与桌面监测工具，基于 TaskMonitor。基础宿主显示 CPU、内存、磁盘、GPU 和网络。插件可以独立安装，通过统一接口在任务栏、悬浮窗和详情页显示数据。
 
+## 界面预览
+
+在任务栏查看系统指标和外设电量，点击任一项即可展开详情。
+
+<img src="assets/screenshots/taskbar.png" alt="任务栏上的系统指标和外设电量进度环" width="329">
+
+| CPU 详情 | 外设电量详情 |
+| --- | --- |
+| <img src="assets/screenshots/cpu-detail.png" alt="CPU 使用率历史、核心负载与进程列表" width="280"> | <img src="assets/screenshots/battery-detail.png" alt="无线键盘的当前电量和历史曲线" width="280"> |
+
+**插件管理**
+
+<img src="assets/screenshots/plugin-settings.png" alt="设置中的插件管理、官方仓库入口和已安装插件详情" width="840">
+
 ## 开始使用
 
 1. 从 [GitHub Releases](https://github.com/noxowin/deskmonitor/releases/latest) 下载 `DeskMonitor.exe`，放到独立目录并运行。适用于 Windows 10 和 Windows 11，需要 .NET Framework 4.8。
@@ -23,7 +37,7 @@
 
 使用 Kysona 协议的 2.4 GHz 鼠标（如 MpandaMouse 4K）偶尔读不到电量时，如果 USB 接收器仍在，插件会保留最近一次电量最多 30 分钟，并在详情标注「上次读数」及时间。接收器拔出后，下一次采集会清除该读数。
 
-在 **设置 → 外观 → 强调色** 的色板中，点击「系统」色块跟随 Windows，也可选择预设色。色板会显示 Windows 当前的强调色。左上角的侧栏按钮可展开或收起导航。
+在 **设置 → 外观 → 强调色** 可跟随 Windows、从色板选色，或使用光谱、滑块和 Hex 输入预览并应用自定义色。**详细面板** 可调背景不透明度和面板宽度。左上角的侧栏按钮可展开或收起导航。
 
 在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的新版本。安装会重启应用。
 
@@ -38,6 +52,11 @@ dotnet build DeskMonitor.sln -c Release
 宿主输出为 `bin/Release/net48/DeskMonitor.exe`。各插件项目会在自己的 `bin/Release/net48/` 自动生成同名 `.plugin` 文件，上传和安装时只需分发这一个文件。也可用 `dotnet build extensions/<插件目录>/plugin.csproj -c Release` 单独构建插件。
 
 插件以普通用户进程运行，通过标准输出返回 JSON。协议与安装包格式见 [插件 API](docs/plugin-api.md)。
+
+## 发布仓库
+
+- [DeskMonitor 发布页](https://github.com/noxowin/deskmonitor/releases) 发布主程序、许可说明和校验文件。
+- [官方插件发布页](https://github.com/noxowin/deskmonitor-plugins/releases) 单独发布新版 `.plugin` 安装包。
 
 ## 来源与许可
 

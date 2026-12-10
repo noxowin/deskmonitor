@@ -291,12 +291,19 @@ Taskbar layout and reminders continue to use the device reports from the collect
 
 ## 15. 强调色 — `AccentColor` (null = system)
 
-The appearance swatches save a color preset identifier. The system swatch and hex caption
-read `ColorsHelper.SystemAccentColor` even while an app preset is selected. App sets
-`ThemeManager.AccentColor`, where null
-follows the Windows accent. iNKORE updates the control brushes. App observes
+The appearance picker saves `#RRGGBB`. Existing preset IDs still resolve to their original
+colors. The system button clears the setting. The spectrum, sliders, and Hex field share
+one preview color and commit it through the Apply button. App sets `ThemeManager.AccentColor`,
+where null follows the Windows accent. iNKORE updates the control brushes. App observes
 `ThemeManager.ActualAccentColorProperty` to refresh the palette of open metric details
 when the effective accent changes. The About waveform uses the shared accent brush.
+
+## 16. 详细面板外观
+
+设置 → 外观 → 详细面板 saves `detailBackgroundOpacity` as a percent and `detailPanelWidth`
+in DIPs. Defaults are omitted from YAML. App applies both settings to open detail windows
+and passes them to new windows. Opacity slider writes share the existing appearance debounce.
+Width follows the configured preset and is limited by the anchor monitor's work area.
 
 ## Not in settings.yaml at all
 

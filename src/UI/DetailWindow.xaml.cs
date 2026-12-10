@@ -41,6 +41,8 @@ namespace deskmonitor
         private readonly BatteryPanelActions _batteryActions;
         private TaskbarWindow _owner;
         private bool _dark;
+        private int _preferredWidth;
+        private int _backgroundOpacity;
         private OverlayDetailSelection _selection;
         private bool _dismissed;
         private IDetailView _current;
@@ -57,13 +59,16 @@ namespace deskmonitor
         internal DetailWindow(SamplingController sampling) : this(null, sampling) { }
 
         internal DetailWindow(TaskbarWindow owner, SamplingController sampling, Action<string, string, bool> changePluginVisibility = null,
-            BatteryPanelActions batteryActions = null)
+            BatteryPanelActions batteryActions = null, int? backgroundOpacity = null, int? panelWidth = null)
         {
             _sampling = sampling ?? throw new ArgumentNullException(nameof(sampling));
             _changePluginVisibility = changePluginVisibility;
             _batteryActions = batteryActions;
             InitializeComponent();
             _owner = owner;
+            _backgroundOpacity = NormalizeOpacity(backgroundOpacity);
+            _preferredWidth = NormalizeWidth(panelWidth);
+            UpdatePanelWidth();
 
             // The pin toggle is declared in the shell but shown inside the hosted view's
             // header (right of the title, centered with it). Detach it from the shell grid
@@ -133,6 +138,55 @@ namespace deskmonitor
         public void ApplyTheme()
         {
             _dark = ThemeManager.Current.ActualApplicationTheme == ApplicationTheme.Dark;
+            ApplyBackdrop();
+            _current?.ApplyTheme(_dark);
+        }
+
+        internal const int MinimumBackgroundOpacity = 40;
+        internal const int StandardPanelWidth = 360;
+        internal const int WidePanelWidth = 420;
+        internal const int ExtraWidePanelWidth = 480;
+        internal static int DefaultBackgroundOpacity => TaskbarWindow.IsWin11OrLater ? 80 : 100;
+        internal static int NormalizeOpacity(int? opacity) => Math.Max(MinimumBackgroundOpacity, Math.Min(100, opacity ?? DefaultBackgroundOpacity));
+        internal static int NormalizeWidth(int? width) => width == WidePanelWidth || width == ExtraWidePanelWidth
+            ? width.Value : StandardPanelWidth;
+
+        internal void SetBackgroundOpacity(int opacity)
+        {
+            if (_backgroundOpacity == opacity) return;
+            _backgroundOpacity = opacity;
+            ApplyBackdrop();
+        }
+
+        internal void SetPanelWidth(int width)
+        {
+            if (_preferredWidth == width) return;
+            _preferredWidth = width;
+            UpdatePanelWidth();
+            if (!IsVisible) return;
+            UpdateLayout();
+            if (IsPinned) ClampToWorkArea(0, clampWidth: true);
+            else PositionNearTaskbar();
+        }
+
+        private void UpdatePanelWidth()
+        {
+            IntPtr anchor = IsPinned ? new WindowInteropHelper(this).Handle : _owner?.OverlayHwnd ?? IntPtr.Zero;
+            if (anchor == IntPtr.Zero)
+            {
+                Width = _preferredWidth;
+                return;
+            }
+            var monitor = WindowInterop.MonitorFromWindow(anchor, WindowInterop.MONITOR_DEFAULTTONEAREST);
+            var info = new WindowInterop.MONITORINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<WindowInterop.MONITORINFO>() };
+            uint dpi = WindowInterop.GetDpiForWindow(anchor);
+            Width = dpi != 0 && monitor != IntPtr.Zero && WindowInterop.GetMonitorInfoW(monitor, ref info)
+                ? Math.Min(_preferredWidth, Math.Max(1, (info.rcWork.right - info.rcWork.left - 16) * 96.0 / dpi))
+                : _preferredWidth;
+        }
+
+        private void ApplyBackdrop()
+        {
             // The tints come from the SHARED constants (WindowBackdropInterop) — the floating
             // widget's CARD is painted with the very same values, which is what keeps the
             // widget's background the same colour as this popup's (the widget has no blur of
@@ -140,6 +194,7 @@ namespace deskmonitor
             var tint = TintColor(_dark
                 ? WindowBackdropInterop.DarkAcrylicTint
                 : WindowBackdropInterop.LightAcrylicTint);
+            tint.A = (byte)Math.Round(_backgroundOpacity * 255 / 100.0);
             if (TaskbarWindow.IsWin11OrLater)
             {
                 windowMaterial.CompositonColor = tint;
@@ -147,18 +202,12 @@ namespace deskmonitor
             }
             else
             {
-                // Win10 (no material — see the ctor): the same tint as an OPAQUE card fill
-                // (no blur behind it, so translucency only ever read as a grey veil — user
-                // call, 2026-09-30), plus the 1px edge DWM's frame would have painted, by
-                // the CardBorderAlpha* rule — a dark line on a light card, a light one on
-                // dark.
-                tint.A = 255;
+                // Win10 uses the layered window's per-pixel alpha. Its default remains opaque.
                 RootBorder.Background = new SolidColorBrush(tint);
                 RootBorder.BorderBrush = new SolidColorBrush(_dark
-                    ? Color.FromArgb((byte)(WindowBackdropInterop.CardBorderAlphaDark * 255), 255, 255, 255)
-                    : Color.FromArgb((byte)(WindowBackdropInterop.CardBorderAlphaLight * 255), 0, 0, 0));
+                    ? Color.FromArgb((byte)(WindowBackdropInterop.CardBorderAlphaDark * tint.A), 255, 255, 255)
+                    : Color.FromArgb((byte)(WindowBackdropInterop.CardBorderAlphaLight * tint.A), 0, 0, 0));
             }
-            _current?.ApplyTheme(_dark);
         }
 
         // 0xAARRGGBB (the native accent GradientColor spelling) → a WPF Color for
@@ -532,7 +581,7 @@ namespace deskmonitor
 
         // Keep the nudged window inside its monitor's work area. heightDelta is the
         // pending SizeToContent change (ActualHeight hasn't re-measured yet).
-        private void ClampToWorkArea(double heightDelta)
+        private void ClampToWorkArea(double heightDelta, bool clampWidth = false)
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
@@ -546,6 +595,12 @@ namespace deskmonitor
             double height = ActualHeight + heightDelta;
             if (Top < workTop) Top = workTop;
             if (Top + height > workBottom) Top = Math.Max(workTop, workBottom - height);
+            if (clampWidth)
+            {
+                double workLeft = mi.rcWork.left / dpi.DpiScaleX;
+                double workRight = mi.rcWork.right / dpi.DpiScaleX;
+                Left = Math.Max(workLeft, Math.Min(Left, workRight - ActualWidth));
+            }
         }
 
         // Pinned windows are freely draggable: any left-press that didn't land on an
