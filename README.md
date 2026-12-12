@@ -43,7 +43,9 @@
 
 支持交互的插件可在任务栏显示状态图标，悬停查看实时信息，点击打开设备面板。插件提供的设置会显示在 **设置 → 插件 → 已安装** 中。连接中断时可在当前页面重试。
 
-在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的稳定版。安装会重启应用。使用 0.4.2 预览版的用户也可通过这里升级到 0.4.2 正式版。
+在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的稳定版。安装会重启应用。
+
+如果更新到 0.4.2 后 Windows 反复提示无法访问 `DeskMonitor.exe`，请退出主程序，从[最新稳定版](https://github.com/noxowin/deskmonitor/releases/latest)下载新版。将原目录中的旧程序改名备份，再把下载的 `DeskMonitor.exe` 复制到原目录并启动。保留 `settings.yaml`、`plugins` 和电量历史文件。
 
 ## 开发与编译
 
@@ -57,12 +59,14 @@ dotnet build DeskMonitor.sln -c Release
 
 插件以普通用户进程运行，通过标准输出返回 JSON。协议与安装包格式见 [插件 API](docs/plugin-api.md)。
 
-在 Windows PowerShell 中运行以下命令，检查已构建的宿主对插件清单、面板重试和实时状态的处理。检查使用模拟数据，无需安装插件。
+在 Windows PowerShell 中运行以下命令，检查已构建的宿主对插件清单、面板重试、实时状态、管道超时以及更新和回滚权限的处理。检查使用模拟数据，无需安装插件。
 
 ```powershell
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /out:bin\HostChecks.exe tests\HostChecks.cs
 & .\bin\HostChecks.exe .\bin\Release\net48\DeskMonitor.exe
 ```
+
+在管理员 PowerShell 中给第二条命令追加 `--desktop-upgrade`，可单独检查旧版升级后的权限恢复。该检查要求资源管理器以普通用户身份运行，仅在临时目录中替换测试文件。
 
 ## 发布仓库
 

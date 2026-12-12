@@ -2,11 +2,13 @@ using System;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 
 namespace MonitorPlugin
 {
@@ -151,9 +153,10 @@ namespace MonitorPlugin
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1.5)))
                 using (timeout.Token.Register(pipe.Dispose))
                 {
-                    await pipe.ConnectAsync(1000, timeout.Token).ConfigureAwait(false);
+                    // Closing the pipe is the sole cancellation path (net48).
+                    await pipe.ConnectAsync(1000).ConfigureAwait(false);
                     data.Position = 0;
-                    await data.CopyToAsync(pipe, 4096, timeout.Token).ConfigureAwait(false);
+                    await data.CopyToAsync(pipe, 4096).ConfigureAwait(false);
                 }
             }
         }
@@ -210,6 +213,13 @@ namespace MonitorPlugin
             internal byte[] Scratch;
             internal LiveReading Reading;
 
+            internal void Clear()
+            {
+                Sequence = 0;
+                Previous = Scratch = null;
+                Reading = null;
+            }
+
             internal bool Matches(int sequence, byte[] bytes)
             {
                 if (sequence != Sequence || Previous?.Length != bytes.Length) return false;
@@ -219,12 +229,24 @@ namespace MonitorPlugin
             }
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern SafeFileHandle OpenFileMappingW(uint access, bool inherit, string name);
+
         internal static bool TryReadCached(string pluginId, ReadCache cache, out LiveReading reading)
         {
             reading = null;
+            string name = Name(pluginId);
+            // Most interactive plugins are closed most of the time. Avoid a managed
+            // FileNotFoundException every tick without keeping a publisher alive.
+            if (cache != null && cache.Reading == null)
+            {
+                const uint fileMapRead = 0x0004;
+                using (var probe = OpenFileMappingW(fileMapRead, false, name))
+                    if (probe.IsInvalid) return true;
+            }
             try
             {
-                using (var mapping = MemoryMappedFile.OpenExisting(Name(pluginId), MemoryMappedFileRights.Read))
+                using (var mapping = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.Read))
                 using (var header = mapping.CreateViewAccessor(0, Header, MemoryMappedFileAccess.Read))
                 {
                     int sequence = header.ReadInt32(0);
@@ -255,6 +277,7 @@ namespace MonitorPlugin
                     }
                 }
             }
+            catch (FileNotFoundException) { cache?.Clear(); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
                 || ex is SerializationException || ex is ArgumentException || ex is System.Xml.XmlException) { }
             return true;

@@ -79,12 +79,16 @@ namespace deskmonitor
             }
 
             string backup = Path.Combine(parentFolder, $"DeskMonitor-before-{version}-{token}.backup");
+            byte[] access = null;
             bool replaced = false;
             try
             {
                 OfficialReleases.VerifySha256(download, args[3]);
+                access = CaptureAccess(target);
                 File.Replace(download, target, backup);
                 replaced = true;
+                RestoreAccess(target, access);
+                OfficialReleases.VerifySha256(target, args[3]);
                 using (Start(target, $"{CleanupArgument} {token}")) { }
                 return 0;
             }
@@ -97,6 +101,7 @@ namespace deskmonitor
                     {
                         if (File.Exists(target)) File.Replace(backup, target, null);
                         else File.Move(backup, target);
+                        if (access != null) RestoreAccess(target, access);
                     }
                     using (Start(target, $"{CleanupArgument} {token}")) { }
                 }
@@ -107,14 +112,61 @@ namespace deskmonitor
             }
         }
 
+        // ReplaceFile can leave inherited ACEs from the private staging directory.
+        // Reapply the original DACL at the destination, without copying owner or audit data.
+        internal static byte[] CaptureAccess(string path) =>
+            File.GetAccessControl(path, AccessControlSections.Access).GetSecurityDescriptorBinaryForm();
+
+        internal static void RestoreAccess(string path, byte[] descriptor)
+        {
+            // SetAccessControl clears the modified flags. Rollback must use a fresh object.
+            var access = new FileSecurity();
+            access.SetSecurityDescriptorBinaryForm(descriptor, AccessControlSections.Access);
+            File.SetAccessControl(path, access);
+        }
+
         internal static void CleanAfterRestart(string token)
         {
             if (!ValidToken(token)) return;
             string staging = StagePath(AppDomain.CurrentDomain.BaseDirectory, token);
+            // The first upgrade from older builds still runs their old helper.
+            // Only refresh inheritance for the exact stale staging ACL on our own exe.
+            try
+            {
+                if (Directory.Exists(staging) && !IsReparsePoint(staging))
+                    RefreshStagingInheritance(typeof(AppUpdateInstaller).Assembly.Location);
+            }
+            catch (Exception ex) { Logger.Warn("更新后无法恢复主程序继承权限", ex); }
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 for (int i = 0; i < 10 && !CleanStage(staging); i++) Thread.Sleep(500);
             });
+        }
+
+        internal static void RefreshStagingInheritance(string path)
+        {
+            if (IsReparsePoint(path)) return;
+            var access = File.GetAccessControl(path, AccessControlSections.Access);
+            RestoreStagingAccess(path, access);
+        }
+
+        private static void RestoreStagingAccess(string path, FileSecurity access)
+        {
+            if (access.AreAccessRulesProtected) return;
+            var rules = access.GetAccessRules(true, true, typeof(SecurityIdentifier));
+            if (rules.Count != 2) return;
+            bool admins = false, system = false;
+            foreach (FileSystemAccessRule rule in rules)
+            {
+                if (!rule.IsInherited || rule.AccessControlType != AccessControlType.Allow
+                    || rule.FileSystemRights != FileSystemRights.FullControl) return;
+                var sid = (SecurityIdentifier)rule.IdentityReference;
+                admins |= sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
+                system |= sid.IsWellKnown(WellKnownSidType.LocalSystemSid);
+            }
+            if (!admins || !system) return;
+            access.SetAccessRuleProtection(false, false);
+            File.SetAccessControl(path, access);
         }
 
         private static bool CleanStage(string staging)

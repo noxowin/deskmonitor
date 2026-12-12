@@ -107,7 +107,9 @@ The UI thread watches the plugin directory and reconciles additions and removals
 Settings hosts the plugin manager inline and receives the catalog and status updates on the same UI thread.
 Each plugin has its own layout slot and order. The sampling mask controls the built-in metrics.
 Plugin sampling queues one background request per enabled plugin with a process-wide limit of
-three. Explorer starts the host's one-shot broker under the signed-in desktop account. The broker
+three. Before asking Explorer to start the one-shot broker, the host checks read and execute
+access on its own executable using the desktop token. An access denial goes to the plugin
+status without triggering Explorer's modal error on each retry. The broker
 runs before WPF and the elevation gate. A per-query pipe returns the bounded JSON response and
 signals cancellation. The broker also reports launch, timeout and exit failures over that pipe,
 so settings can distinguish Windows denying execution from the plugin finding no devices.
@@ -123,6 +125,8 @@ fresh readings and computes alerts.
 Opt-in interactive status uses a bounded, session-local read-only mapping at the sampling layer.
 Each poll caches the last decoded payload. The reader closes the mapping after every read and
 checks both sequence and bytes because a restarted publisher can reuse a sequence number.
+When there is no publisher, the reader checks for a mapping without raising a managed exception
+on every tick. A missing mapping clears the decoded payload and its buffers.
 During a transfer, the same STA checks active publishers between regular samples. Changes
 publish a shallow copy of the last snapshot with only the plugin data replaced. These updates
 skip the system detail views, history buffers and About waveform. They never start a poll or

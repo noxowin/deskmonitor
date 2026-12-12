@@ -539,6 +539,18 @@ version. The elevated helper runs from an administrator-only staging folder and 
 before the original app shuts down. It waits for the original process to exit, swaps the executable
 with a backup and then restarts the app. If the restart fails, it attempts to restore the backup.
 
+An in-app upgrade to 0.4.2 left the new executable with just the two inherited full-control
+entries from staging (SYSTEM and Administrators). The elevated application started but Explorer
+could not run that same executable as the desktop user for plugin requests. The installed backup
+still had the original permissions. Checking the download alone missed the failure.
+
+`AppUpdateInstaller` saves the destination access rules and reapplies them after replacement
+and rollback. When an older helper performs the swap, the new process can refresh inheritance
+on its own executable before plugin startup if it sees the exact inherited staging rules.
+Explicit rules and protected ACLs are outside that recovery path. Keep staging private.
+Verify an upgrade with both the elevated host and an ordinary-user plugin poll.
+See also §50 for the separate cancellation failure triggered by the missing broker.
+
 ## 34. net48's `Run.Text` is not a dependency property
 
 *`src/UI/Details/RamDetailView.xaml.cs`*
@@ -1341,3 +1353,17 @@ Window / Popup 模板、预热窗口、设置窗口和不可见菜单宿主正�
 Pivot 模板不使用 `TabGeometry`、关闭按钮或 TabView 标题提示。共享样式继承库中的 Pivot
 样式，并关闭 `TabItemHelper.IsEnabled` 来跳过它的 `Loaded` 和 `SizeChanged` 处理。
 显式标签与从数据生成的标签使用同一规则，避免重新引入这条路径。
+
+## 50. 插件管道超时与关闭句柄
+
+*`src/Plugins/PluginProbe.cs`、`extensions/contract/PluginContract.cs`*
+
+2026-12-11，§33 的权限问题导致插件代理没有连上。超时令牌既注册了 `pipe.Dispose`，
+又传给了 `WaitForConnectionAsync`。net48 在计时器线程上运行取消回调时，
+`IOCancellationHelper.Cancel` 可能对已关闭的句柄调用 `CancelIoEx`，抛出
+`ObjectDisposedException`。最终的 `AggregateException` 在计时器线程上逃逸，
+插件采集任务里的异常处理无法拦住它。
+
+连接与读写都由一个关闭管道的回调中止。采集端仅在令牌已取消时将关闭异常转为取消，
+仍区分用户停用和超时。回归检查覆盖等待连接、连接后等回包及正常完成三条路径，
+同时测试主动取消和计时器取消。

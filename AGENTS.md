@@ -180,7 +180,7 @@ statement is a comment at the code site named there. Companion: [`settings-plumb
 30. **公网 IP off kills ALL public traffic** (lookups + the ICMP probe); the LAN gateway ping is unaffected.
 31. **Clash/Mihomo** — `req.Proxy = null`; rows appended standalone and exempt from merging; `null` endpoint = poller asleep.
 32. **DISPOSE back-buffer wrappers before `ResizeBuffers`** — they live on `RenderState`, never in locals.
-33. **应用内更新** — only use official DeskMonitor releases, verify SHA-256 and assembly version, then replace the executable after the running instance exits. See gotchas §33.
+33. **应用内更新** — official releases only. Verify SHA-256 and assembly version, wait for exit, preserve the installed DACL and desktop broker access. See gotchas §33.
 34. **net48's `Run.Text` is not a dependency property** — a `{Binding}` on a `Run` throws at startup; set named Runs in code.
 
 **Floating widget / rendering / forensics**
@@ -196,6 +196,7 @@ statement is a comment at the code site named there. Companion: [`settings-plumb
 43. **窗口死后必须退出消息循环；僵尸要自愈** — 裸 `WM_NCDESTROY` 也 teardown+quit；foreign calls 走有界 worker（`SetParent` inline）；entry 清理 worker/trace；watchdog 5s 唤醒、45s 重启。
 48. **UAC/锁屏后 WPF 不渲染 = 多窗口 BitmapCache 缺陷** — 首个窗口前设 `ShadowAssist.UseBitmapCache=false`；触屏临时缓存也走此开关，禁止单独恢复。
 49. **Pivot 禁用 TabView 几何辅助** — `DeskMonitorPivotTabItemStyle` 关闭 `TabItemHelper.IsEnabled`，避免 `Loaded`/`SizeChanged` 提前读取 `HwndSource.CompositionTarget`。
+50. **插件管道取消** — net48 上同一次管道 I/O 只用一种取消方式。`PluginProbe.ReceiveAsync` 和 `PanelChannel.SendAsync` 通过关闭管道中止操作，不再给管道 I/O 传取消令牌。
 
 ## Useful external references
 

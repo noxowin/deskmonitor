@@ -42,26 +42,59 @@ namespace deskmonitor
         private static async Task<byte[]> InvokeAsync(string path, string inputFile, string mode, CancellationToken cancellation)
         {
             string id = Guid.NewGuid().ToString("N");
+            string broker = Assembly.GetExecutingAssembly().Location;
+            SecurityIdentifier desktop;
+            try { desktop = DesktopUserProcess.GetDesktopUser(broker); }
+            catch (UnauthorizedAccessException)
+            {
+                throw new Failure("桌面用户无法读取或执行 DeskMonitor.exe，请检查主程序的文件权限。");
+            }
             using (var identity = WindowsIdentity.GetCurrent())
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             {
                 var security = new PipeSecurity();
                 security.AddAccessRule(new PipeAccessRule(identity.User, PipeAccessRights.FullControl, AccessControlType.Allow));
-                security.AddAccessRule(new PipeAccessRule(DesktopUserProcess.GetDesktopUser(), PipeAccessRights.ReadWrite,
-                    AccessControlType.Allow));
+                security.AddAccessRule(new PipeAccessRule(desktop, PipeAccessRights.ReadWrite, AccessControlType.Allow));
                 using (var pipe = new NamedPipeServerStream(PipePrefix + id, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, security))
-                using (deadline.Token.Register(pipe.Dispose))
                 {
                     deadline.CancelAfter(TimeSpan.FromSeconds(30));
                     cancellation.ThrowIfCancellationRequested();
                     string encodedPath = EncodeArgument(path);
                     string encodedInput = EncodeArgument(inputFile);
-                    await DesktopUserProcess.StartAsync(Assembly.GetExecutingAssembly().Location,
-                        $"{Argument} {id} {encodedPath} {encodedInput}{mode}", deadline.Token).ConfigureAwait(false);
-                    await pipe.WaitForConnectionAsync(deadline.Token).ConfigureAwait(false);
+                    try
+                    {
+                        await DesktopUserProcess.StartAsync(broker,
+                            $"{Argument} {id} {encodedPath} {encodedInput}{mode}", deadline.Token).ConfigureAwait(false);
+                        return await ReceiveAsync(pipe, deadline.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+                    {
+                        throw new Failure("插件启动或通信超时，请检查主程序的访问权限。");
+                    }
+                }
+            }
+        }
+
+        internal static async Task<byte[]> ReceiveAsync(NamedPipeServerStream pipe, CancellationToken cancellation)
+        {
+            // Only one cancellation path. On net48, registering both Dispose and
+            // WaitForConnectionAsync(token) can race CancelIoEx against a closed handle
+            // on the timer thread, outside the caller's exception boundary.
+            using (cancellation.Register(pipe.Dispose))
+            {
+                try
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    await pipe.WaitForConnectionAsync().ConfigureAwait(false);
                     var reply = await ReadBoundedAsync(pipe, MaxResultBytes + HeaderSize).ConfigureAwait(false);
+                    cancellation.ThrowIfCancellationRequested();
                     return DecodeReply(reply);
+                }
+                catch (Exception ex) when (cancellation.IsCancellationRequested
+                    && (ex is ObjectDisposedException || ex is IOException))
+                {
+                    throw new OperationCanceledException("插件通信已取消", ex, cancellation);
                 }
             }
         }

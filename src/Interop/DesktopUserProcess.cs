@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +12,7 @@ namespace deskmonitor
 {
     internal static class DesktopUserProcess
     {
-        public static SecurityIdentifier GetDesktopUser()
+        public static SecurityIdentifier GetDesktopUser(string broker)
         {
             IntPtr shell = GetShellWindow();
             if (shell == IntPtr.Zero || WindowInterop.GetWindowThreadProcessId(shell, out uint pid) == 0)
@@ -23,8 +24,8 @@ namespace deskmonitor
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "无法读取 Windows 桌面进程");
             try
             {
-                const uint queryToken = 0x0008;
-                if (!OpenProcessToken(process, queryToken, out var token))
+                const uint queryAndDuplicate = 0x0008 | 0x0002;
+                if (!OpenProcessToken(process, queryAndDuplicate, out var token))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "无法读取 Windows 桌面用户");
                 using (token)
                 {
@@ -33,6 +34,13 @@ namespace deskmonitor
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "无法读取 Windows 桌面权限");
                     if (elevated != 0)
                         throw new InvalidOperationException("Windows 桌面正在使用管理员权限");
+                    // ShellExecute may show a modal error even with SW_HIDE. Check the
+                    // actual unelevated account before handing the broker to Explorer.
+                    WindowsIdentity.RunImpersonated(token, () =>
+                    {
+                        using (new FileStream(broker, FileMode.Open, FileSystemRights.ReadAndExecute,
+                            FileShare.Read | FileShare.Delete, 1, FileOptions.None)) { }
+                    });
                     using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
                         return identity.User;
                 }
