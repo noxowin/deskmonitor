@@ -23,7 +23,7 @@ namespace deskmonitor
         private DeviceItem _recipient;
         private string[] _files = Array.Empty<string>();
         private int _radarPage;
-        private bool _starting;
+        private readonly PluginPanelLoad _load;
         private bool _commandPending;
         private bool _animating;
 
@@ -31,6 +31,14 @@ namespace deskmonitor
         {
             InitializeComponent();
             Sweep.RenderTransform = new ScaleTransform();
+            _load = new PluginPanelLoad((text, retry) =>
+            {
+                LoadStatus.Text = text ?? "";
+                LoadStatus.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+                RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+                UpdateViews();
+            });
+            Loaded += (_, __) => UpdateViews();
             Unloaded += (_, __) => UpdateRadar(false);
         }
 
@@ -38,36 +46,53 @@ namespace deskmonitor
         {
             if (section?.Plugin.Manifest.DevicePanel != true)
             {
+                if (_plugin != null)
+                {
+                    _plugin = null;
+                    _lastPanel = null;
+                    _load.Reset();
+                }
                 Visibility = Visibility.Collapsed;
                 UpdateRadar(false);
                 return;
             }
             Visibility = Visibility.Visible;
-            if (!ReferenceEquals(_plugin, section.Plugin) && (_plugin == null || !_plugin.SameFile(section.Plugin)))
+            bool pluginChanged = !ReferenceEquals(_plugin, section.Plugin) && (_plugin == null || !_plugin.SameFile(section.Plugin));
+            if (pluginChanged)
             {
                 _plugin = section.Plugin;
                 _lastPanel = null;
+                _load.Reset();
+                _recipient = null;
+                _files = Array.Empty<string>();
+                RefreshFiles();
+                SetOperation(null);
                 GridMode.IsChecked = DeviceView.Contains(section.Id);
                 SignalMode.IsChecked = GridMode.IsChecked != true;
-                StartPanel();
+                MoveViewThumb(animate: false);
             }
             var panel = section.DevicePanel;
-            if (!PluginSection.PanelsMatch(_lastPanel, panel))
+            if (pluginChanged || !PluginSection.PanelsMatch(_lastPanel, panel))
             {
                 _lastPanel = panel;
                 string selectedId = _recipient?.Id;
+                var phone = PluginSymbol.ParseShape(panel?.Symbols?.Phone);
+                var tablet = PluginSymbol.ParseShape(panel?.Symbols?.Tablet);
+                var computer = PluginSymbol.ParseShape(panel?.Symbols?.Computer);
+                LocalDeviceIcon.Data = computer;
+                LocalDeviceFallback.Visibility = computer == null ? Visibility.Visible : Visibility.Collapsed;
                 _devices = (panel?.Devices ?? Array.Empty<PanelDevice>()).Where(device => device != null
                     && !string.IsNullOrWhiteSpace(device.Id) && !string.IsNullOrWhiteSpace(device.Name))
-                    .Select(device => new DeviceItem(device)).ToArray();
+                    .Select(device => new DeviceItem(device, device.Kind == "phone" ? phone : device.Kind == "tablet" ? tablet : computer)).ToArray();
                 Devices.ItemsSource = _devices;
                 SelectRecipient(_devices.FirstOrDefault(device => device.Id == selectedId));
                 UpdateRadarPage();
-                EmptyText.Visibility = _devices.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 Actions.ItemsSource = (panel?.Actions ?? Array.Empty<PanelAction>()).Where(action => action != null
                     && !string.IsNullOrWhiteSpace(action.Id) && !string.IsNullOrWhiteSpace(action.Label));
             }
             EmptyText.Text = panel?.Discovering == true ? "等待同一局域网内的设备出现。" : "暂无可选设备。";
-            if (_starting) EmptyText.Text = "正在启动设备发现…";
+            _load.Observe(panel != null);
+            if (pluginChanged) StartPanel();
             var row = section.Rows.FirstOrDefault(item => item.IconOnly);
             CurrentStatus.Text = row == null ? section.Status : string.Join("  ·  ",
                 new[] { row.Value, row.Detail }.Where(text => !string.IsNullOrWhiteSpace(text)));
@@ -75,47 +100,54 @@ namespace deskmonitor
             UpdateViews();
         }
 
-        private async void StartPanel()
-        {
-            var plugin = _plugin;
-            _starting = true;
-            try
-            {
-                await PluginProbe.OpenPanelAsync(plugin);
-                // Process creation and the first shared snapshot are separate.
-                for (int i = 0; i < 12 && _lastPanel == null && IsLoaded; i++) await Task.Delay(250);
-            }
-            catch (Exception ex) { SetOperation("无法启动设备发现：" + ex.Message); }
-            finally
-            {
-                _starting = false;
-                if (_lastPanel == null) EmptyText.Text = "设备面板暂未就绪。关闭面板后可以重试。";
-                UpdateViews();
-            }
-        }
+        private void Retry_Click(object sender, RoutedEventArgs e) => StartPanel();
+
+        private async void StartPanel() => await _load.StartAsync(() => PluginProbe.OpenPanelAsync(_plugin),
+            "正在启动设备发现…", "无法启动设备发现：");
 
         private void ViewMode_Click(object sender, RoutedEventArgs e)
         {
             if (_plugin == null) return;
+            MoveViewThumb(animate: true);
             if (GridMode.IsChecked == true) DeviceView.Add(_plugin.Manifest.Id);
             else
             {
                 DeviceView.Remove(_plugin.Manifest.Id);
                 int selected = Array.IndexOf(_devices, _recipient);
-                if (selected >= 0) _radarPage = selected / RadarPageSize;
-                UpdateRadarPage();
+                if (selected >= 0 && selected / RadarPageSize != _radarPage)
+                {
+                    _radarPage = selected / RadarPageSize;
+                    UpdateRadarPage();
+                }
             }
             UpdateViews();
         }
 
-        private void UpdateViews() => UpdateRadar(_lastPanel?.Discovering == true || _starting);
+        private void MoveViewThumb(bool animate)
+        {
+            double target = SignalMode.IsChecked == true ? GridMode.Width : 0d;
+            double current = ViewThumb.X;
+            ViewThumb.BeginAnimation(TranslateTransform.XProperty, null);
+            ViewThumb.X = target;
+            if (animate && SystemParameters.ClientAreaAnimation && Math.Abs(target - current) > 0.1)
+                ViewThumb.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(165))
+                    {
+                        FillBehavior = FillBehavior.Stop,
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                    });
+        }
+
+        private void UpdateViews() => UpdateRadar(_lastPanel?.Discovering == true || _load.Pending);
 
         private void UpdateRadar(bool scan)
         {
             bool radar = SignalMode.IsChecked == true;
             Radar.Visibility = radar ? Visibility.Visible : Visibility.Collapsed;
             DeviceScroll.Visibility = !radar && _devices.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            bool animate = scan && Radar.Visibility == Visibility.Visible && SystemParameters.ClientAreaAnimation;
+            EmptyText.Visibility = _devices.Length == 0 && LoadStatus.Visibility != Visibility.Visible
+                ? Visibility.Visible : Visibility.Collapsed;
+            bool animate = IsLoaded && scan && Radar.Visibility == Visibility.Visible && SystemParameters.ClientAreaAnimation;
             if (_animating == animate) return;
             _animating = animate;
             var scale = (ScaleTransform)Sweep.RenderTransform;
@@ -127,10 +159,11 @@ namespace deskmonitor
                 animate ? new DoubleAnimation(0.55, 0, duration) { RepeatBehavior = RepeatBehavior.Forever } : null);
         }
 
-        private void Device_Click(object sender, RoutedEventArgs e)
+        private async void Device_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.Tag is DeviceItem device && device.CanSend && !_commandPending)
-                SelectRecipient(device);
+            if (!(sender is Button button) || !(button.Tag is DeviceItem device) || !device.CanSend || _commandPending) return;
+            SelectRecipient(device);
+            await SendFilesAsync();
         }
 
         private void ChooseFiles_Click(object sender, RoutedEventArgs e)
@@ -148,7 +181,9 @@ namespace deskmonitor
             RefreshFiles();
         }
 
-        private async void SendFiles_Click(object sender, RoutedEventArgs e)
+        private async void SendFiles_Click(object sender, RoutedEventArgs e) => await SendFilesAsync();
+
+        private async Task SendFilesAsync()
         {
             if (_recipient?.CanSend != true || _files.Length == 0 || _commandPending) return;
             await SendAsync(new PanelRequest { Action = "send", Device = _recipient.Id, Files = _files });
@@ -159,8 +194,6 @@ namespace deskmonitor
             if (_recipient != null) _recipient.IsSelected = false;
             _recipient = device;
             if (_recipient != null) _recipient.IsSelected = true;
-            Recipient.Text = device == null ? "请选择接收设备" : "发送给 " + device.Name;
-            Recipient.ToolTip = device?.Name;
             RefreshSendButton();
         }
 
@@ -174,8 +207,14 @@ namespace deskmonitor
             RefreshSendButton();
         }
 
-        private void RefreshSendButton() =>
+        private void RefreshSendButton()
+        {
             SendFiles.IsEnabled = !_commandPending && _recipient?.CanSend == true && _files.Length > 0;
+            Recipient.Text = _files.Length == 0
+                ? (_recipient == null ? "先选择要发送的文件" : "发送给 " + _recipient.Name)
+                : (_recipient?.CanSend == true ? "发送给 " + _recipient.Name : "点击设备头像发送");
+            Recipient.ToolTip = _recipient?.Name;
+        }
 
         private void PreviousRadarPage_Click(object sender, RoutedEventArgs e)
         {
@@ -195,7 +234,7 @@ namespace deskmonitor
             _radarPage = Math.Max(0, Math.Min(_radarPage, pages - 1));
             var page = _devices.Skip(_radarPage * RadarPageSize).Take(RadarPageSize).ToArray();
             RadarNodes.ItemsSource = page.Select((device, index) => new RadarNode(device, index, page.Length)).ToArray();
-            RadarPager.Visibility = pages > 1 ? Visibility.Visible : Visibility.Collapsed;
+            RadarPager.Visibility = pages > 1 ? Visibility.Visible : Visibility.Hidden;
             RadarPage.Text = $"{_radarPage + 1} / {pages}";
             PreviousRadarPage.IsEnabled = _radarPage > 0;
             NextRadarPage.IsEnabled = _radarPage + 1 < pages;
@@ -209,11 +248,15 @@ namespace deskmonitor
 
         private async Task SendAsync(PanelRequest request)
         {
+            var plugin = _plugin;
             _commandPending = true;
             RefreshSendButton();
             SetOperation(null);
-            try { await PanelChannel.SendAsync(_plugin.Manifest.Id, request); }
-            catch (Exception ex) { SetOperation("插件操作未送达：" + ex.Message); }
+            try { await PanelChannel.SendAsync(plugin.Manifest.Id, request); }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(_plugin, plugin)) SetOperation("插件操作未送达：" + ex.Message);
+            }
             finally { _commandPending = false; RefreshSendButton(); }
         }
 
@@ -226,18 +269,20 @@ namespace deskmonitor
         private sealed class DeviceItem : INotifyPropertyChanged
         {
             private bool _selected;
-            public DeviceItem(PanelDevice device)
+            public DeviceItem(PanelDevice device, Geometry icon)
             {
                 Id = device.Id;
                 Name = PluginRow.SingleLine(device.Name, 90);
                 Detail = PluginRow.SingleLine(device.Detail, 60);
                 CanSend = device.CanSend;
+                Icon = icon;
                 Glyph = device.Kind == "phone" ? "\uE8EA" : device.Kind == "tablet" ? "\uE70A" : "\uE7F4";
             }
             public string Id { get; }
             public string Name { get; }
             public string Detail { get; }
             public string Glyph { get; }
+            public Geometry Icon { get; }
             public bool CanSend { get; }
             public bool IsSelected
             {
@@ -257,10 +302,11 @@ namespace deskmonitor
             public RadarNode(DeviceItem device, int index, int count)
             {
                 Device = device;
-                // Equal spacing shows who is discoverable without implying a measured distance.
-                double angle = -Math.PI / 2d + index * 2d * Math.PI / count;
-                Left = 90d + 62d * Math.Cos(angle);
-                Top = 76d + 62d * Math.Sin(angle);
+                // Direction and radius spread out the labels. LAN discovery has no distance reading.
+                double angle = -Math.PI / 4d + index * 2d * Math.PI / count;
+                double radius = 84d + (index % 3) * 9d;
+                Left = 110d + radius * Math.Cos(angle);
+                Top = 128d + radius * Math.Sin(angle);
             }
             public DeviceItem Device { get; }
             public double Left { get; }

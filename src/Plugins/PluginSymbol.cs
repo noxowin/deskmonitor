@@ -21,6 +21,9 @@ namespace deskmonitor
         public string Key { get; }
         public System.Collections.Generic.IReadOnlyList<Layer> Layers { get; }
 
+        public static Geometry ParseShape(string path) => string.IsNullOrEmpty(path) ? null
+            : Parse(new[] { new SymbolLayer { Path = path, Opacity = 1d } })?.Layers[0].Shape;
+
         public static PluginSymbol Parse(SymbolLayer[] source)
         {
             if (source == null || source.Length == 0 || source.Length > 4) return null;

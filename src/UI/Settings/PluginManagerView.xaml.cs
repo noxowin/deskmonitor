@@ -92,6 +92,7 @@ namespace deskmonitor
             OpenPlugin.SetPlugin(plugin != null && IsPluginEnabled(plugin) ? plugin : null);
             if (plugin == null)
             {
+                PanelSettings.Refresh(null, null);
                 PluginReadings.Refresh(null);
                 return;
             }
@@ -120,9 +121,15 @@ namespace deskmonitor
         {
             _snapshot = snapshot;
             var plugin = Selected;
-            if (plugin == null) return;
+            if (plugin == null)
+            {
+                PanelSettings.Refresh(null, null);
+                return;
+            }
             bool enabled = IsPluginEnabled(plugin);
-            var section = enabled ? snapshot.Sections.FirstOrDefault(item => item.Id == plugin.Manifest.Id) : null;
+            var section = enabled ? snapshot.Sections.FirstOrDefault(item => item.Id == plugin.Manifest.Id
+                && item.Plugin.SameFile(plugin)) : null;
+            PanelSettings.Refresh(enabled ? plugin : null, section?.DevicePanel?.Settings);
             string status = !enabled ? "已停用"
                 : section == null ? "等待读取…"
                 : section.Status.Length > 0 ? section.Status : $"已读取 {section.Rows.Count} 项";

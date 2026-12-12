@@ -39,7 +39,11 @@
 
 在 **设置 → 外观 → 强调色** 可跟随 Windows、从色板选色，或使用光谱、滑块和 Hex 输入预览并应用自定义色。**详细面板** 可调背景不透明度和面板宽度。左上角的侧栏按钮可展开或收起导航。
 
-在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的新版本。安装会重启应用。
+在 **设置 → 外观 → 单项居中** 可调整独占一格的单行项目。默认在水平任务栏和悬浮窗中上下居中，整格可点击。
+
+支持交互的插件可在任务栏显示状态图标，悬停查看实时信息，点击打开设备面板。插件提供的设置会显示在 **设置 → 插件 → 已安装** 中。连接中断时可在当前页面重试。
+
+在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的稳定版。安装会重启应用。使用 0.4.2 预览版的用户也可通过这里升级到 0.4.2 正式版。
 
 ## 开发与编译
 
@@ -52,6 +56,13 @@ dotnet build DeskMonitor.sln -c Release
 宿主输出为 `bin/Release/net48/DeskMonitor.exe`。各插件项目会在自己的 `bin/Release/net48/` 自动生成同名 `.plugin` 文件，上传和安装时只需分发这一个文件。也可用 `dotnet build extensions/<插件目录>/plugin.csproj -c Release` 单独构建插件。
 
 插件以普通用户进程运行，通过标准输出返回 JSON。协议与安装包格式见 [插件 API](docs/plugin-api.md)。
+
+在 Windows PowerShell 中运行以下命令，检查已构建的宿主对插件清单、面板重试和实时状态的处理。检查使用模拟数据，无需安装插件。
+
+```powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /out:bin\HostChecks.exe tests\HostChecks.cs
+& .\bin\HostChecks.exe .\bin\Release\net48\DeskMonitor.exe
+```
 
 ## 发布仓库
 

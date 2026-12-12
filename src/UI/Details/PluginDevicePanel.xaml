@@ -8,7 +8,7 @@
         <Style x:Key="ViewMode" TargetType="RadioButton">
             <Setter Property="Width" Value="30" />
             <Setter Property="Height" Value="28" />
-            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -22,22 +22,67 @@
                                 <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource FocusStrokeColorOuterBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="DeviceTile" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.56" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="DeviceAvatar">
+            <Grid Width="40" Height="40" HorizontalAlignment="Center">
+                <Ellipse x:Name="Disc" Fill="{DynamicResource ControlFillColorSecondaryBrush}" Stroke="#FF343A48" StrokeThickness="1.5" />
+                <TextBlock x:Name="Fallback" Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="17"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                <Path x:Name="Icon" Data="{Binding Icon}" Width="22" Height="22" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Fill="{DynamicResource TextFillColorPrimaryBrush}" />
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter TargetName="Fallback" Property="Visibility" Value="Visible" /></DataTrigger>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                    <Setter TargetName="Disc" Property="Fill" Value="{DynamicResource ControlFillColorTertiaryBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="Disc" Property="Fill" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                    <Setter TargetName="Icon" Property="Fill" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                    <Setter TargetName="Fallback" Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                    <Setter TargetName="Disc" Property="Stroke" Value="{DynamicResource FocusStrokeColorOuterBrush}" />
+                    <Setter TargetName="Disc" Property="StrokeThickness" Value="2" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
     </UserControl.Resources>
 
     <StackPanel>
         <DockPanel Margin="0,0,0,8">
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="8,0,0,0">
+            <Grid DockPanel.Dock="Right" Margin="8,0,0,0">
+                <Border CornerRadius="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                <Border Margin="2" Width="30" HorizontalAlignment="Left" CornerRadius="6" IsHitTestVisible="False"
+                        Background="{DynamicResource ControlFillColorDefaultBrush}">
+                    <Border.RenderTransform><TranslateTransform x:Name="ViewThumb" /></Border.RenderTransform>
+                </Border>
+                <StackPanel Orientation="Horizontal" Margin="2">
                 <RadioButton x:Name="GridMode" GroupName="NearbyViews" Style="{StaticResource ViewMode}"
                              Click="ViewMode_Click" ToolTip="设备头像" AutomationProperties.Name="设备头像视图">
                     <ui:FontIcon FontSize="16" Icon="{x:Static ui:FluentSystemIcons.Apps_16_Filled}"
@@ -49,112 +94,118 @@
                           Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                           Data="F0 M12.442 13.033c-.278.307-.319.777-.05 1.092.27.314.747.353 1.033.053a7.5 7.5 0 1 0-10.85 0c.286.3.763.261 1.032-.053.27-.315.23-.785-.05-1.092a6 6 0 1 1 8.884 0m-.987-1.15c-.265.318-.745.279-1.015-.036-.27-.314-.223-.784.015-1.123a3 3 0 1 0-4.91 0c.238.339.284.809.015 1.123-.27.315-.75.354-1.015.036a4.5 4.5 0 1 1 6.91 0M8 10.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3" />
                 </RadioButton>
-            </StackPanel>
+                </StackPanel>
+            </Grid>
             <TextBlock Text="附近设备" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
         </DockPanel>
 
-        <StackPanel x:Name="Radar">
-            <Border Height="184" CornerRadius="10" ClipToBounds="True"
-                    Background="{DynamicResource SubtleFillColorSecondaryBrush}">
-                <Grid Width="252" Height="184" VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <Ellipse Width="182" Height="182" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.07" />
-                    <Ellipse Width="148" Height="148" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.08" />
-                    <Ellipse Width="105" Height="105" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.11" />
-                    <Ellipse Width="60" Height="60" Stroke="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.38" />
-                    <Ellipse x:Name="Sweep" Width="52" Height="52" Stroke="{DynamicResource AccentFillColorDefaultBrush}"
-                             StrokeThickness="1.5" RenderTransformOrigin="0.5,0.5" Opacity="0" />
-                    <Border Width="37" Height="37" CornerRadius="19"
-                            Background="{DynamicResource AccentFillColorDefaultBrush}">
-                        <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="15"
-                                   Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ItemsControl x:Name="RadarNodes">
-                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><Canvas /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemContainerStyle>
-                            <Style TargetType="ContentPresenter">
-                                <Setter Property="Canvas.Left" Value="{Binding Left}" />
-                                <Setter Property="Canvas.Top" Value="{Binding Top}" />
-                            </Style>
-                        </ItemsControl.ItemContainerStyle>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Width="72">
-                                    <Button Width="32" Height="32" Padding="0" Tag="{Binding Device}"
-                                            HorizontalAlignment="Center" VerticalContentAlignment="Center"
-                                            IsEnabled="{Binding Device.CanSend}" Click="Device_Click"
-                                            ToolTip="{Binding Device.Name}" AutomationProperties.Name="{Binding Device.Name}">
-                                        <TextBlock Text="{Binding Device.Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15" />
-                                    </Button>
-                                    <TextBlock x:Name="NodeLabel" Text="{Binding Device.Name}" FontSize="10" Margin="2,2,2,0"
-                                               TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <!-- Reserve the same viewport for either mode, including radar pagination. -->
+        <Grid Height="328" ClipToBounds="True">
+            <Grid.RowDefinitions><RowDefinition /><RowDefinition Height="32" /></Grid.RowDefinitions>
+            <Grid x:Name="Radar" Grid.RowSpan="2">
+                <Grid.RowDefinitions><RowDefinition /><RowDefinition Height="32" /></Grid.RowDefinitions>
+                <Viewbox Stretch="Uniform" StretchDirection="DownOnly">
+                <Border Width="296" Height="296" CornerRadius="12" ClipToBounds="True"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                    <Grid>
+                        <Ellipse Width="288" Height="288" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.07" />
+                        <Ellipse Width="222" Height="222" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.08" />
+                        <Ellipse Width="160" Height="160" Fill="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.11" />
+                        <Ellipse Width="92" Height="92" Stroke="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.32" />
+                        <Ellipse x:Name="Sweep" Width="88" Height="88" Stroke="{DynamicResource AccentFillColorDefaultBrush}"
+                                 StrokeThickness="1.5" RenderTransformOrigin="0.5,0.5" Opacity="0" />
+                        <Border Width="56" Height="56" CornerRadius="28"
+                                Background="{DynamicResource AccentFillColorDefaultBrush}">
+                            <Grid>
+                                <TextBlock x:Name="LocalDeviceFallback" Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="24"
+                                           Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Path x:Name="LocalDeviceIcon" Width="29" Height="29" Stretch="Uniform"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Grid>
+                        </Border>
+                        <ItemsControl x:Name="RadarNodes">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><Canvas /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding Left}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Top}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Width="76">
+                                        <Button Style="{StaticResource DeviceTile}" Width="40" Height="40" Padding="0" Tag="{Binding Device}"
+                                                HorizontalAlignment="Center" VerticalContentAlignment="Center"
+                                                IsEnabled="{Binding Device.CanSend}" Click="Device_Click"
+                                                ToolTip="{Binding Device.Name}" AutomationProperties.Name="{Binding Device.Name}">
+                                            <ContentPresenter Content="{Binding Device}" ContentTemplate="{StaticResource DeviceAvatar}" />
+                                        </Button>
+                                        <TextBlock x:Name="NodeLabel" Text="{Binding Device.Name}" FontSize="10" Margin="2,2,2,0"
+                                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Device.IsSelected}" Value="True">
+                                            <Setter TargetName="NodeLabel" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                            <Setter TargetName="NodeLabel" Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </Border>
+                </Viewbox>
+                <StackPanel x:Name="RadarPager" Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center"
+                            VerticalAlignment="Center" Visibility="Hidden">
+                    <Button x:Name="PreviousRadarPage" Click="PreviousRadarPage_Click" Padding="7,2"
+                            ToolTip="上一组设备" AutomationProperties.Name="上一组设备">
+                        <TextBlock Text="&#xE76B;" FontFamily="Segoe MDL2 Assets" />
+                    </Button>
+                    <TextBlock x:Name="RadarPage" Margin="10,0" VerticalAlignment="Center" />
+                    <Button x:Name="NextRadarPage" Click="NextRadarPage_Click" Padding="7,2"
+                            ToolTip="下一组设备" AutomationProperties.Name="下一组设备">
+                        <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <local:TouchDragScrollViewer x:Name="DeviceScroll" Grid.RowSpan="2"
+                                         Style="{DynamicResource {x:Type ScrollViewer}}"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                         IsEnableSmoothManipulating="False" PanningMode="None"
+                                         local:ScrollCacheDuringTouch.Enabled="True">
+                <local:TouchDragScrollViewer.Physics><local:SnappyScrollPhysics /></local:TouchDragScrollViewer.Physics>
+                <ItemsControl x:Name="Devices" VerticalAlignment="Top">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Tag="{Binding}" IsEnabled="{Binding CanSend}" Style="{StaticResource DeviceTile}"
+                                    Click="Device_Click" Margin="1,0,3,4" Padding="4,7"
+                                    AutomationProperties.Name="{Binding Name}" ToolTip="{Binding Name}">
+                                <StackPanel>
+                                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource DeviceAvatar}" Margin="0,0,0,5" />
+                                    <TextBlock Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="10" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding Device.IsSelected}" Value="True">
-                                        <Setter TargetName="NodeLabel" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                                        <Setter TargetName="NodeLabel" Property="FontWeight" Value="SemiBold" />
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </Grid>
-            </Border>
-            <StackPanel x:Name="RadarPager" Orientation="Horizontal" HorizontalAlignment="Center"
-                        Margin="0,4,0,0" Visibility="Collapsed">
-                <Button x:Name="PreviousRadarPage" Click="PreviousRadarPage_Click" Padding="7,2"
-                        ToolTip="上一组设备" AutomationProperties.Name="上一组设备">
-                    <TextBlock Text="&#xE76B;" FontFamily="Segoe MDL2 Assets" />
-                </Button>
-                <TextBlock x:Name="RadarPage" Margin="10,0" VerticalAlignment="Center" />
-                <Button x:Name="NextRadarPage" Click="NextRadarPage_Click" Padding="7,2"
-                        ToolTip="下一组设备" AutomationProperties.Name="下一组设备">
-                    <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" />
-                </Button>
-            </StackPanel>
-        </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </local:TouchDragScrollViewer>
 
-        <local:TouchDragScrollViewer x:Name="DeviceScroll" MaxHeight="244"
-                                     Style="{DynamicResource {x:Type ScrollViewer}}"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                     IsEnableSmoothManipulating="False" PanningMode="None"
-                                     local:ScrollCacheDuringTouch.Enabled="True">
-            <local:TouchDragScrollViewer.Physics><local:SnappyScrollPhysics /></local:TouchDragScrollViewer.Physics>
-            <ItemsControl x:Name="Devices">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Button x:Name="DeviceButton" Tag="{Binding}" IsEnabled="{Binding CanSend}"
-                                Click="Device_Click" Margin="1,0,3,4" Padding="4,7" HorizontalContentAlignment="Stretch"
-                                AutomationProperties.Name="{Binding Name}" ToolTip="{Binding Name}">
-                            <StackPanel>
-                                <Border x:Name="Avatar" Width="41" Height="41" CornerRadius="21"
-                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}" Margin="0,0,0,5"
-                                        HorizontalAlignment="Center">
-                                    <TextBlock x:Name="AvatarGlyph" Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets"
-                                               FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <TextBlock Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding Detail}" FontSize="10" TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                        </Button>
-                        <DataTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                <Setter TargetName="DeviceButton" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                <Setter TargetName="Avatar" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                <Setter TargetName="AvatarGlyph" Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
-                            </DataTrigger>
-                        </DataTemplate.Triggers>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </local:TouchDragScrollViewer>
-
-        <TextBlock x:Name="EmptyText" TextWrapping="Wrap" Margin="0,5,0,5"
-                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="EmptyText" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       TextAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Grid>
+        <TextBlock x:Name="LoadStatus" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,4"
+                   AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Button x:Name="RetryButton" Content="重试设备发现" Click="Retry_Click"
+                Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,4" />
         <TextBlock x:Name="CurrentStatus" TextWrapping="Wrap" Margin="0,6,0,3"
                    AutomationProperties.LiveSetting="Polite" />
         <ItemsControl x:Name="Actions" Margin="0,3,0,0">

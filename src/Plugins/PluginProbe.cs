@@ -36,6 +36,9 @@ namespace deskmonitor
         public static Task OpenPanelAsync(InstalledPlugin plugin) =>
             InvokeAsync(plugin.Exe, null, " panel " + Process.GetCurrentProcess().Id, CancellationToken.None);
 
+        public static Task OpenSettingsPanelAsync(InstalledPlugin plugin) =>
+            InvokeAsync(plugin.Exe, null, " configure " + Process.GetCurrentProcess().Id, CancellationToken.None);
+
         private static async Task<byte[]> InvokeAsync(string path, string inputFile, string mode, CancellationToken cancellation)
         {
             string id = Guid.NewGuid().ToString("N");
@@ -72,8 +75,9 @@ namespace deskmonitor
                 string command;
                 if (args.Length == 4) command = Protocol.PollArgument;
                 else if (args.Length == 5 && args[4] == "open") command = Protocol.OpenArgument;
-                else if (args.Length == 6 && args[4] == "panel" && int.TryParse(args[5], out int owner) && owner > 0)
-                    command = Protocol.PanelArgument + " " + owner;
+                else if (args.Length == 6 && (args[4] == "panel" || args[4] == "configure")
+                    && int.TryParse(args[5], out int owner) && owner > 0)
+                    command = (args[4] == "panel" ? Protocol.PanelArgument : Protocol.ConfigureArgument) + " " + owner;
                 else return 2;
                 if (!Guid.TryParseExact(args[1], "N", out var id)) return 2;
 

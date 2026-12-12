@@ -372,7 +372,7 @@ namespace deskmonitor
             _sampling.SnapshotChanged = snapshot =>
             {
                 _taskbars.PublishSnapshot(snapshot);
-                Dispatcher.BeginInvoke(new Action(RefreshDetails));
+                Dispatcher.BeginInvoke(snapshot.TransfersOnly ? new Action(RefreshTransfers) : new Action(RefreshDetails));
             };
 
             _taskbars.SetPlacement(_config.OverlayOnLeft != false, _config.OverlaySnapToStart == true);
@@ -410,6 +410,14 @@ namespace deskmonitor
 
             _sampling.Start();
             _taskbars.Start(_config.FloatingMode == true, _config.TaskbarDisplays);
+        }
+
+        private void RefreshTransfers()
+        {
+            if (_detail?.Column >= TaskbarWindow.FirstPluginSlot) _detail.Refresh();
+            foreach (var window in _pinned)
+                if (window.Column >= TaskbarWindow.FirstPluginSlot) window.Refresh();
+            _settings?.RefreshPluginStatus(_sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty);
         }
 
         private void RefreshDetails()

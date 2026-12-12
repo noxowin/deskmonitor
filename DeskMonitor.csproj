@@ -12,7 +12,7 @@
          it (VersionInfo.Current reads the latter at runtime). The host release tag follows
          this property. src\Properties\AssemblyInfo.cs keeps only what the SDK does
          NOT generate (the WPF ThemeInfo attribute, ComVisible). -->
-    <Version>0.4.2-preview.1</Version>
+    <Version>0.4.2</Version>
     <!-- The SDK stamps InformationalVersion with the commit hash unless this is off —
          关于页显示与发布标签一致的版本（含可选预览后缀）。 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -81,6 +81,7 @@
 
   <ItemGroup>
     <Compile Remove="extensions\**\*.cs" />
+    <Compile Remove="tests\**\*.cs" />
     <Page Remove="extensions\**\*.xaml" />
     <Compile Include="extensions\contract\PluginContract.cs" />
     <Resource Include="assets\deskmonitor-icon.png" />

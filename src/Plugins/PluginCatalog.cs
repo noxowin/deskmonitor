@@ -34,7 +34,7 @@ namespace deskmonitor
             && Manifest.Version == other.Manifest.Version && LastWriteTimeUtc == other.LastWriteTimeUtc
             && FileLength == other.FileLength && Name == other.Name
             && Manifest.IntervalSeconds == other.Manifest.IntervalSeconds && Manifest.LiveStatus == other.Manifest.LiveStatus
-            && Manifest.DevicePanel == other.Manifest.DevicePanel;
+            && Manifest.DevicePanel == other.Manifest.DevicePanel && Manifest.PanelSettings == other.Manifest.PanelSettings;
     }
 
     internal sealed class PluginCatalog
@@ -251,7 +251,39 @@ namespace deskmonitor
                 || (manifest.OpenLabel != null && (string.IsNullOrWhiteSpace(manifest.OpenLabel) || manifest.OpenLabel.Length > 60))
                 || manifest.InputFileName != null && !InputFile.IsMatch(manifest.InputFileName))
                 throw new InvalidDataException(name + " 字段无效");
+            CheckCompatibility(manifest);
             return manifest;
+        }
+
+        internal static void CheckCompatibility(Manifest manifest)
+        {
+            if (manifest.MinHostVersion != null)
+            {
+                if (!Version.TryParse(manifest.MinHostVersion, out var minimum))
+                    throw new InvalidDataException("插件清单的 minHostVersion 必须是数字版本号。");
+                if (minimum.Revision == 0) minimum = new Version(minimum.Major, minimum.Minor, minimum.Build);
+                if (minimum > VersionInfo.CurrentVersion)
+                    throw new InvalidDataException($"此插件需要 DeskMonitor {minimum} 或更高版本，当前为 {VersionInfo.Current}。");
+            }
+            foreach (var capability in manifest.RequiredCapabilities ?? Array.Empty<string>())
+            {
+                switch (capability)
+                {
+                    case "openLabel":
+                    case "iconOnly":
+                    case "liveStatus":
+                    case "devicePanel":
+                    case "panelSettings":
+                    case "deviceSymbols":
+                        break;
+                    default:
+                        if (string.IsNullOrWhiteSpace(capability) || capability.Length > 64)
+                            throw new InvalidDataException("插件清单的 requiredCapabilities 包含无效名称。");
+                        throw new InvalidDataException($"当前 DeskMonitor 不支持插件所需的功能「{capability}」，请检查主程序更新。");
+                }
+            }
+            if ((manifest.DevicePanel || manifest.PanelSettings) && !manifest.LiveStatus)
+                throw new InvalidDataException("设备面板和内嵌设置需要启用 liveStatus。");
         }
 
         private static ZipArchiveEntry FindEntry(ZipArchive zip, string name)

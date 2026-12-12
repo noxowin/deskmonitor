@@ -121,6 +121,12 @@ Plugins supply the reading labels, values, icons and detail text. The taskbar, f
 settings consume the same snapshot. The official peripheral-battery background worker records
 fresh readings and computes alerts.
 Opt-in interactive status uses a bounded, session-local read-only mapping at the sampling layer.
+Each poll caches the last decoded payload. The reader closes the mapping after every read and
+checks both sequence and bytes because a restarted publisher can reuse a sequence number.
+During a transfer, the same STA checks active publishers between regular samples. Changes
+publish a shallow copy of the last snapshot with only the plugin data replaced. These updates
+skip the system detail views, history buffers and About waveform. They never start a poll or
+move the next full sample deadline.
 Each overlay owns its vector resources and animation timer. The timer is armed only while a visible
 plugin icon is active and Windows animations are enabled.
 Live icon hover text uses a tracking tooltip on the overlay thread. Desktop plugin processes can

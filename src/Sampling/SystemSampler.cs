@@ -12,6 +12,17 @@ namespace deskmonitor
     internal sealed class SystemSnapshot
     {
         public PluginSnapshot Plugins = PluginSnapshot.Empty;
+
+        internal SystemSnapshot WithTransfers(PluginSnapshot plugins)
+        {
+            // Published metric arrays are immutable. Preserve the history and its time base.
+            var copy = (SystemSnapshot)MemberwiseClone();
+            copy.Plugins = plugins;
+            copy.TransfersOnly = true;
+            return copy;
+        }
+
+        internal bool TransfersOnly { get; private set; }
         // Sampling cadence this snapshot was produced at (the taskbar overlay's current
         // tick, settings 采样间隔) — the detail views' "N 秒前" chart tooltips multiply
         // tick offsets by it. Stamped by TaskbarWindow right after Sample().
@@ -145,6 +156,7 @@ namespace deskmonitor
         private volatile PluginActivation[] _pluginConfiguration = Array.Empty<PluginActivation>();
 
         public void SetPlugins(PluginActivation[] plugins) => _pluginConfiguration = plugins;
+        internal PluginSnapshot RefreshTransfers() => _plugins.RefreshTransfers();
 
         // ---- per-metric sampling switches (设置 → 采样) ----
         // One bit per metric, in overlay hit-slot order (CPU/内存/磁盘/GPU/网络/插件 — the same

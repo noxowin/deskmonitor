@@ -34,7 +34,7 @@ dotnet build DeskMonitor.csproj -c Debug
 bin\Debug\net48\DeskMonitor.exe
 ```
 
-SDK-style csproj, `net48`, `UseWPF=true`. No tests.
+SDK-style csproj, `net48`, `UseWPF=true`. Non-UI host checks: `tests/HostChecks.cs` (see README).
 
 **A live exe locks the output**, so `dotnet build` fails at the copy step with `error
 MSB3021`/`MSB3027` naming `DeskMonitor.exe (PID)` — that is NOT a compile failure. Stop the

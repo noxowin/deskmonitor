@@ -1,6 +1,9 @@
 using System;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using iNKORE.UI.WPF.Modern.Common.IconKeys;
+using iNKORE.UI.WPF.Modern.Controls;
 
 namespace deskmonitor
 {
@@ -14,7 +17,15 @@ namespace deskmonitor
         {
             if (ReferenceEquals(plugin, _plugin)) return;
             _plugin = plugin;
-            OpenButton.Content = plugin?.Manifest.OpenLabel;
+            string label = plugin?.Manifest.OpenLabel;
+            bool gear = plugin?.Manifest.DevicePanel == true && label != null;
+            OpenButton.Content = gear ? (object)new FontIcon { Icon = FluentSystemIcons.Settings_16_Regular, FontSize = 16 } : label;
+            OpenButton.ToolTip = gear ? label : null;
+            AutomationProperties.SetName(OpenButton, label ?? "");
+            OpenButton.Width = gear ? 30 : double.NaN;
+            OpenButton.Height = gear ? 30 : double.NaN;
+            if (gear) OpenButton.Padding = new Thickness(0);
+            else OpenButton.ClearValue(Control.PaddingProperty);
             OpenButton.IsEnabled = true;
             ErrorText.Visibility = Visibility.Collapsed;
             Visibility = OpenButton.Content == null ? Visibility.Collapsed : Visibility.Visible;

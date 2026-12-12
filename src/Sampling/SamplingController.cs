@@ -227,7 +227,7 @@ namespace deskmonitor
                             _sampleRequested = false;
                             SampleAndPublish(sampler);
                             failures = 0;
-                            WaitForNextSample();
+                            WaitForNextSample(sampler);
                         }
                     }
                     catch (Exception ex)
@@ -277,7 +277,11 @@ namespace deskmonitor
             CrashTrace.NoteStep("采样阶段");
             SystemSnapshot snapshot = sampler.Sample();
             snapshot.SampleIntervalMs = _sampleIntervalMs;
+            Publish(snapshot);
+        }
 
+        private void Publish(SystemSnapshot snapshot)
+        {
             CrashTrace.NoteStep("发布快照");
             _latestSnapshot = snapshot;
             var changed = SnapshotChanged;
@@ -296,9 +300,11 @@ namespace deskmonitor
             }
         }
 
-        private void WaitForNextSample()
+        private void WaitForNextSample(SystemSampler sampler)
         {
+            const int transferIntervalMs = 500;
             long start = Stopwatch.GetTimestamp();
+            long nextTransfer = transferIntervalMs;
             while (!_stopping && !_sampleRequested)
             {
                 int interval = _sampleIntervalMs;
@@ -307,7 +313,22 @@ namespace deskmonitor
 
                 // An interval change also signals _wake; without _sampleRequested it only
                 // recalculates this wait and never creates an extra sampling pass.
-                _wake.WaitOne((int)(interval - elapsed));
+                long remaining = interval - elapsed;
+                if (_latestSnapshot.Plugins.HasTransfer)
+                {
+                    if (elapsed >= nextTransfer)
+                    {
+                        // Stay on the sampling STA. Do not move the full sample deadline,
+                        // advance history, or start another plugin process between ticks.
+                        var plugins = sampler.RefreshTransfers();
+                        if (!ReferenceEquals(plugins, _latestSnapshot.Plugins))
+                            Publish(_latestSnapshot.WithTransfers(plugins));
+                        nextTransfer = elapsed + transferIntervalMs;
+                        continue;
+                    }
+                    remaining = Math.Min(remaining, nextTransfer - elapsed);
+                }
+                _wake.WaitOne((int)remaining);
             }
         }
 

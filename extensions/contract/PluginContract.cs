@@ -17,6 +17,8 @@ namespace MonitorPlugin
         [DataMember(Name = "id", IsRequired = true)] public string Id { get; set; }
         [DataMember(Name = "name", IsRequired = true)] public string Name { get; set; }
         [DataMember(Name = "version", IsRequired = true)] public string Version { get; set; }
+        [DataMember(Name = "minHostVersion", EmitDefaultValue = false)] public string MinHostVersion { get; set; }
+        [DataMember(Name = "requiredCapabilities", EmitDefaultValue = false)] public string[] RequiredCapabilities { get; set; }
         [DataMember(Name = "description")] public string Description { get; set; }
         [DataMember(Name = "intervalSeconds", IsRequired = true)] public int IntervalSeconds { get; set; }
         [DataMember(Name = "inputFileName")] public string InputFileName { get; set; }
@@ -24,6 +26,7 @@ namespace MonitorPlugin
         [DataMember(Name = "openLabel")] public string OpenLabel { get; set; }
         [DataMember(Name = "liveStatus", EmitDefaultValue = false)] public bool LiveStatus { get; set; }
         [DataMember(Name = "devicePanel", EmitDefaultValue = false)] public bool DevicePanel { get; set; }
+        [DataMember(Name = "panelSettings", EmitDefaultValue = false)] public bool PanelSettings { get; set; }
     }
 
     [DataContract]
@@ -65,6 +68,35 @@ namespace MonitorPlugin
         [DataMember(Name = "discovering")] public bool Discovering { get; set; }
         [DataMember(Name = "devices")] public PanelDevice[] Devices { get; set; }
         [DataMember(Name = "actions")] public PanelAction[] Actions { get; set; }
+        [DataMember(Name = "symbols", EmitDefaultValue = false)] public DevicePanelSymbols Symbols { get; set; }
+        [DataMember(Name = "settings", EmitDefaultValue = false)] public PanelSetting[] Settings { get; set; }
+    }
+
+    [DataContract]
+    public sealed class PanelSetting
+    {
+        [DataMember(Name = "id")] public string Id { get; set; }
+        [DataMember(Name = "title")] public string Title { get; set; }
+        [DataMember(Name = "description", EmitDefaultValue = false)] public string Description { get; set; }
+        [DataMember(Name = "locked", EmitDefaultValue = false)] public bool Locked { get; set; }
+        [DataMember(Name = "selected", EmitDefaultValue = false)] public string Selected { get; set; }
+        [DataMember(Name = "choices", EmitDefaultValue = false)] public PanelSettingChoice[] Choices { get; set; }
+        [DataMember(Name = "actions", EmitDefaultValue = false)] public PanelAction[] Actions { get; set; }
+    }
+
+    [DataContract]
+    public sealed class PanelSettingChoice
+    {
+        [DataMember(Name = "id")] public string Id { get; set; }
+        [DataMember(Name = "label")] public string Label { get; set; }
+    }
+
+    [DataContract]
+    public sealed class DevicePanelSymbols
+    {
+        [DataMember(Name = "phone", EmitDefaultValue = false)] public string Phone { get; set; }
+        [DataMember(Name = "tablet", EmitDefaultValue = false)] public string Tablet { get; set; }
+        [DataMember(Name = "computer", EmitDefaultValue = false)] public string Computer { get; set; }
     }
 
     [DataContract]
@@ -93,6 +125,7 @@ namespace MonitorPlugin
         [DataMember(Name = "device", EmitDefaultValue = false)] public string Device { get; set; }
         [DataMember(Name = "files", EmitDefaultValue = false)] public string[] Files { get; set; }
         [DataMember(Name = "ownerPid", EmitDefaultValue = false)] public int OwnerPid { get; set; }
+        [DataMember(Name = "ownerWindow", EmitDefaultValue = false)] public long OwnerWindow { get; set; }
     }
 
     public static class PanelChannel
@@ -165,7 +198,28 @@ namespace MonitorPlugin
             _view.Write(0, _sequence);
         }
 
-        public static bool TryRead(string pluginId, out LiveReading reading)
+        public static bool TryRead(string pluginId, out LiveReading reading) =>
+            TryReadCached(pluginId, null, out reading);
+
+        // Owned by one sampling poll. Never retain the mapping: its disappearance
+        // tells us that the publisher has exited. A new publisher can reuse a sequence.
+        internal sealed class ReadCache
+        {
+            internal int Sequence;
+            internal byte[] Previous;
+            internal byte[] Scratch;
+            internal LiveReading Reading;
+
+            internal bool Matches(int sequence, byte[] bytes)
+            {
+                if (sequence != Sequence || Previous?.Length != bytes.Length) return false;
+                for (int i = 0; i < bytes.Length; i++)
+                    if (bytes[i] != Previous[i]) return false;
+                return true;
+            }
+        }
+
+        internal static bool TryReadCached(string pluginId, ReadCache cache, out LiveReading reading)
         {
             reading = null;
             try
@@ -178,13 +232,27 @@ namespace MonitorPlugin
                     Thread.MemoryBarrier();
                     int length = header.ReadInt32(4);
                     if (length <= 0 || length > Capacity - Header) return true;
-                    var bytes = new byte[length];
+                    var bytes = cache?.Scratch;
+                    if (bytes?.Length != length) bytes = new byte[length];
                     using (var view = mapping.CreateViewAccessor(0, Header + length, MemoryMappedFileAccess.Read))
                         view.ReadArray(Header, bytes, 0, length);
                     Thread.MemoryBarrier();
                     if (header.ReadInt32(0) != sequence) return false;
+                    if (cache != null && cache.Matches(sequence, bytes))
+                    {
+                        reading = cache.Reading;
+                        cache.Scratch = bytes;
+                        return true;
+                    }
                     using (var stream = new MemoryStream(bytes, writable: false))
                         reading = Protocol.Read<LiveReading>(stream);
+                    if (cache != null)
+                    {
+                        cache.Scratch = cache.Previous;
+                        cache.Previous = bytes;
+                        cache.Sequence = sequence;
+                        cache.Reading = reading;
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
@@ -222,6 +290,7 @@ namespace MonitorPlugin
         public const string PollArgument = "--poll";
         public const string OpenArgument = "--open";
         public const string PanelArgument = "--panel";
+        public const string ConfigureArgument = "--configure";
         public const string InputFileVariable = "MONITOR_PLUGIN_INPUT_FILE";
 
         public static T Read<T>(Stream stream) =>

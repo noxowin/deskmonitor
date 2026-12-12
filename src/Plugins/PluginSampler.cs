@@ -169,6 +169,7 @@ namespace deskmonitor
         public string Status { get; }
         public InstalledPlugin Plugin => _activation.Plugin;
         public DevicePanelState DevicePanel => _live?.Panel;
+        internal bool IsTransferring => _live?.State == "sending" || _live?.State == "receiving";
         public IReadOnlyList<PluginRow> Rows { get; }
         public IReadOnlyList<PluginRow> DetailRows { get; }
         private readonly IReadOnlyList<PluginRow> _rawRows;
@@ -195,7 +196,8 @@ namespace deskmonitor
                 row.IconOnly && string.Equals(row.Id, live.Id, StringComparison.OrdinalIgnoreCase)))) live = null;
             if (ReferenceEquals(_live, live) || (_live != null && live != null && _live.Id == live.Id
                 && _live.State == live.State && _live.Value == live.Value && _live.Detail == live.Detail
-                && _live.Badge == live.Badge && _live.BytesPerSecond == live.BytesPerSecond && PanelsMatch(_live.Panel, live.Panel)))
+                && _live.Badge == live.Badge && _live.BytesPerSecond == live.BytesPerSecond && PanelsMatch(_live.Panel, live.Panel)
+                && SettingsMatch(_live.Panel?.Settings, live.Panel?.Settings)))
                 return this;
             return new PluginSection(_activation, Status, _rawRows, BatteryReport, live);
         }
@@ -203,16 +205,38 @@ namespace deskmonitor
         internal static bool PanelsMatch(DevicePanelState first, DevicePanelState second)
         {
             if (ReferenceEquals(first, second)) return true;
-            if (first == null || second == null || first.Discovering != second.Discovering) return false;
+            if (first == null || second == null || first.Discovering != second.Discovering
+                || first.Symbols?.Phone != second.Symbols?.Phone || first.Symbols?.Tablet != second.Symbols?.Tablet
+                || first.Symbols?.Computer != second.Symbols?.Computer) return false;
             return (first.Devices ?? Array.Empty<PanelDevice>()).Where(device => device != null)
                 .Select(device => (device.Id, device.Name, device.Kind, device.Detail, device.CanSend))
                 .SequenceEqual((second.Devices ?? Array.Empty<PanelDevice>()).Where(device => device != null)
                     .Select(device => (device.Id, device.Name, device.Kind, device.Detail, device.CanSend)))
-                && (first.Actions ?? Array.Empty<PanelAction>()).Where(action => action != null)
-                    .Select(action => (action.Id, action.Label, action.Primary, action.Target))
-                    .SequenceEqual((second.Actions ?? Array.Empty<PanelAction>()).Where(action => action != null)
-                        .Select(action => (action.Id, action.Label, action.Primary, action.Target)));
+                && ActionsMatch(first.Actions, second.Actions);
         }
+
+        internal static bool SettingsMatch(PanelSetting[] first, PanelSetting[] second)
+        {
+            if (ReferenceEquals(first, second)) return true;
+            if (first == null || second == null || first.Length != second.Length) return false;
+            for (int i = 0; i < first.Length; i++)
+            {
+                var a = first[i];
+                var b = second[i];
+                if (ReferenceEquals(a, b)) continue;
+                if (a == null || b == null || a.Id != b.Id || a.Title != b.Title || a.Description != b.Description
+                    || a.Locked != b.Locked || a.Selected != b.Selected || !ActionsMatch(a.Actions, b.Actions)
+                    || !(a.Choices ?? Array.Empty<PanelSettingChoice>()).Select(choice => (choice?.Id, choice?.Label))
+                        .SequenceEqual((b.Choices ?? Array.Empty<PanelSettingChoice>()).Select(choice => (choice?.Id, choice?.Label)))) return false;
+            }
+            return true;
+        }
+
+        private static bool ActionsMatch(PanelAction[] first, PanelAction[] second) =>
+            (first ?? Array.Empty<PanelAction>()).Where(action => action != null)
+                .Select(action => (action.Id, action.Label, action.Primary, action.Target))
+                .SequenceEqual((second ?? Array.Empty<PanelAction>()).Where(action => action != null)
+                    .Select(action => (action.Id, action.Label, action.Primary, action.Target)));
     }
 
     internal sealed class PluginSnapshot
@@ -227,10 +251,12 @@ namespace deskmonitor
             _sectionsBySlot = sections.ToDictionary(section => section.Slot);
             OverlayRows = sections.Sum(section => section.OverlayRows);
             HasAnimatedIcon = sections.Any(section => section.HasAnimatedIcon);
+            HasTransfer = sections.Any(section => section.IsTransferring);
         }
         public IReadOnlyList<PluginSection> Sections { get; }
         public int OverlayRows { get; }
         public bool HasAnimatedIcon { get; }
+        internal bool HasTransfer { get; }
 
         public PluginSection SectionFor(int slot) => _sectionsBySlot.TryGetValue(slot, out var section) ? section : null;
         public int RowCount(int slot) => SectionFor(slot)?.OverlayRows ?? 0;
@@ -274,14 +300,21 @@ namespace deskmonitor
                     var cancellation = poll.Cancellation.Token;
                     poll.Pending = Task.Run(() => ReadAsync(poll, activation, cancellation));
                 }
-                if (poll.Section.Rows.Count > 0 && poll.Activation.Plugin.Manifest.LiveStatus
-                    && LiveReadingPublisher.TryRead(poll.Section.Id, out var live))
-                {
-                    var next = poll.Section.WithLiveStatus(live);
-                    changed |= !ReferenceEquals(next, poll.Section);
-                    poll.Section = next;
-                }
+                changed |= poll.RefreshLive();
             }
+            return Snapshot(changed);
+        }
+
+        internal PluginSnapshot RefreshTransfers()
+        {
+            bool changed = false;
+            foreach (var poll in _polls)
+                if (poll.Section.IsTransferring) changed |= poll.RefreshLive();
+            return Snapshot(changed);
+        }
+
+        private PluginSnapshot Snapshot(bool changed)
+        {
             if (changed)
                 _snapshot = _polls.Count == 0 ? PluginSnapshot.Empty
                     : new PluginSnapshot(_polls.Select(poll => poll.Section).ToArray());
@@ -384,6 +417,18 @@ namespace deskmonitor
             public long Next;
             public PluginSection Section;
             public Task<PluginSection> Pending;
+            private LiveReadingPublisher.ReadCache _liveCache;
+
+            public bool RefreshLive()
+            {
+                if (!Activation.Plugin.Manifest.LiveStatus || Section.Rows.Count == 0) return false;
+                _liveCache ??= new LiveReadingPublisher.ReadCache();
+                if (!LiveReadingPublisher.TryReadCached(Section.Id, _liveCache, out var live)) return false;
+                var next = Section.WithLiveStatus(live);
+                if (ReferenceEquals(next, Section)) return false;
+                Section = next;
+                return true;
+            }
 
             public void Stop()
             {
