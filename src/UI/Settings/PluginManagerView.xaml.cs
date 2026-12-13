@@ -16,10 +16,8 @@ namespace deskmonitor
         private readonly List<PluginPreference> _preferences;
         private readonly Action<string, string, bool> _changeRowVisibility;
         private readonly BatteryPanelActions _batteryActions;
-        private PeripheralBatteryView _battery;
         private readonly Action _save;
         private PluginSnapshot _snapshot = PluginSnapshot.Empty;
-        private bool _updating;
         private bool _busy;
         private bool _repositoryLoaded;
         private IReadOnlyList<OfficialReleases.Plugin> _official = Array.Empty<OfficialReleases.Plugin>();
@@ -32,25 +30,12 @@ namespace deskmonitor
             _preferences = preferences;
             _save = save;
             InitializeComponent();
-            PivotNavButtonFix.Apply(PluginTabs);
-            PluginReadings.RowVisibilityChanged += changeRowVisibility;
             _changeRowVisibility = changeRowVisibility;
             _batteryActions = batteryActions;
-            BatterySettings.OptionsChanged += options =>
-            {
-                if (Selected?.Manifest.Id != PeripheralBatteryOptions.PluginId) return;
-                var preference = Preference(Selected, true);
-                options.Devices = preference.Battery?.Devices;
-                preference.Battery = options;
-                _save();
-            };
             Reload();
         }
 
-        private InstalledPlugin Selected => PluginList?.SelectedItem as InstalledPlugin;
-
-        internal void ReloadCatalog() => Reload(Selected?.Manifest.Id);
-        internal void ApplyTheme() => PivotNavButtonFix.Reapply(PluginTabs);
+        internal void ReloadCatalog() => Reload();
 
         private bool IsPluginEnabled(InstalledPlugin plugin) => Preference(plugin)?.Enabled ?? plugin.SingleFile;
 
@@ -65,86 +50,34 @@ namespace deskmonitor
             return saved;
         }
 
-        private void Reload(string selected = null)
+        private void Reload()
         {
             try
             {
-                var plugins = _catalog.List();
-                _installed = plugins;
-                PluginList.ItemsSource = plugins;
-                EmptyText.Visibility = plugins.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-                InstalledPlugins.Visibility = plugins.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-                PluginList.Visibility = InstalledPlugins.Visibility;
-                PluginList.SelectedItem = plugins.FirstOrDefault(plugin => plugin.Manifest.Id == selected)
-                    ?? plugins.FirstOrDefault();
-                ShowSelection();
+                _installed = _catalog.List();
+                var expanded = new HashSet<string>(PluginCards.Children.OfType<InstalledPluginCard>()
+                    .Where(card => card.Group.IsExpanded).Select(card => card.Id));
+                PluginCards.Children.Clear();
+                foreach (var plugin in _installed)
+                {
+                    var card = new InstalledPluginCard(plugin, create => Preference(plugin, create), _save,
+                        SetOperation, _batteryActions, _changeRowVisibility);
+                    card.UpdateButton.Click += OfficialInstall_Click;
+                    card.RemoveButton.Click += Remove_Click;
+                    card.Group.IsExpanded = expanded.Contains(card.Id);
+                    card.RefreshStatus(_snapshot);
+                    PluginCards.Children.Add(card);
+                }
                 ShowRepository();
+                SetBusy(_busy);
             }
             catch (Exception ex) { SetOperation(ex.Message); }
-        }
-
-        private void PluginList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelection();
-
-        private void ShowSelection()
-        {
-            var plugin = Selected;
-            PluginInfo.Visibility = plugin == null ? Visibility.Collapsed : Visibility.Visible;
-            OpenPlugin.SetPlugin(plugin != null && IsPluginEnabled(plugin) ? plugin : null);
-            if (plugin == null)
-            {
-                PanelSettings.Refresh(null, null);
-                PluginReadings.Refresh(null);
-                return;
-            }
-            var saved = Preference(plugin);
-            NameText.Text = plugin.Name;
-            VersionText.Text = $"版本 {plugin.Manifest.Version}";
-            DescriptionText.Text = plugin.Manifest.Description ?? "";
-            _updating = true;
-            EnabledSwitch.IsOn = IsPluginEnabled(plugin);
-            _updating = false;
-            InputPanel.Visibility = plugin.Manifest.InputFileName == null ? Visibility.Collapsed : Visibility.Visible;
-            InputLabel.Text = plugin.Manifest.InputFileLabel ?? "输入文件（可选）";
-            InputPathText.Text = saved?.InputFile ?? "尚未选择";
-            ClearInputButton.IsEnabled = saved?.InputFile != null;
-            bool isBattery = plugin.Manifest.Id == PeripheralBatteryOptions.PluginId;
-            BatterySettings.Visibility = isBattery ? Visibility.Visible : Visibility.Collapsed;
-            if (isBattery) BatterySettings.LoadOptions(saved?.Battery);
-            var available = _official.FirstOrDefault(item => item.Id == plugin.Manifest.Id);
-            SelectedUpdateButton.Tag = available;
-            SelectedUpdateButton.Visibility = available != null && available.Package.Version > Version.Parse(plugin.Manifest.Version)
-                ? Visibility.Visible : Visibility.Collapsed;
-            RefreshStatus(_snapshot);
         }
 
         internal void RefreshStatus(PluginSnapshot snapshot)
         {
             _snapshot = snapshot;
-            var plugin = Selected;
-            if (plugin == null)
-            {
-                PanelSettings.Refresh(null, null);
-                return;
-            }
-            bool enabled = IsPluginEnabled(plugin);
-            var section = enabled ? snapshot.Sections.FirstOrDefault(item => item.Id == plugin.Manifest.Id
-                && item.Plugin.SameFile(plugin)) : null;
-            PanelSettings.Refresh(enabled ? plugin : null, section?.DevicePanel?.Settings);
-            string status = !enabled ? "已停用"
-                : section == null ? "等待读取…"
-                : section.Status.Length > 0 ? section.Status : $"已读取 {section.Rows.Count} 项";
-            if (StatusText.Text != status) StatusText.Text = status;
-            bool showBattery = enabled && plugin.Manifest.Id == PeripheralBatteryOptions.PluginId;
-            if (showBattery && _battery == null)
-            {
-                _battery = new PeripheralBatteryView();
-                _battery.Attach(_batteryActions, _changeRowVisibility);
-                BatteryReadings.Content = _battery;
-            }
-            BatteryReadings.Visibility = showBattery ? Visibility.Visible : Visibility.Collapsed;
-            _battery?.Refresh(showBattery ? section : null);
-            PluginReadings.Refresh(showBattery ? null : section);
-            PluginReadings.Visibility = !showBattery && section?.Rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (InstalledPluginCard card in PluginCards.Children) card.RefreshStatus(snapshot);
         }
 
         private async void Install_Click(object sender, RoutedEventArgs e)
@@ -161,18 +94,34 @@ namespace deskmonitor
                 var plugin = await Task.Run(() => _catalog.Install(picker.FileName));
                 Preference(plugin, true).Enabled = true;
                 _save();
-                Reload(plugin.Manifest.Id);
+                Reload();
                 SetOperation($"已安装 {plugin.Name}。");
             }
             catch (Exception ex) { SetOperation("安装失败：" + ex.Message); }
             finally { SetBusy(false); }
         }
 
-        private async void PluginTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void ShowRepository_Checked(object sender, RoutedEventArgs e)
         {
-            if (!ReferenceEquals(e.Source, PluginTabs) || OfficialTab == null || PluginTabs.SelectedItem != OfficialTab || _repositoryLoaded) return;
-            await RefreshRepository();
+            RepositoryPanel.Visibility = Visibility.Visible;
+            // The toolbar can be at the very bottom of the shared viewport.
+            // Reveal the first result while keeping the collapse control in reach.
+            RevealRepository();
+            if (!_repositoryLoaded) await RefreshRepository();
         }
+
+        private void RevealRepository()
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (!RepositoryPanel.IsVisible || RepositoryToggle.IsChecked != true) return;
+                RepositoryPanel.BringIntoView(new Rect(0, -50, RepositoryPanel.ActualWidth,
+                    50 + Math.Min(220, RepositoryPanel.ActualHeight)));
+            }));
+        }
+
+        private void HideRepository_Unchecked(object sender, RoutedEventArgs e)
+            => RepositoryPanel.Visibility = Visibility.Collapsed;
 
         private async void RepositoryRefresh_Click(object sender, RoutedEventArgs e) => await RefreshRepository();
 
@@ -185,9 +134,9 @@ namespace deskmonitor
             {
                 _official = await Task.Run(OfficialReleases.LatestPlugins);
                 _repositoryLoaded = true;
-                RepositoryStatus.Text = _official.Count == 0 ? "暂无可下载的官方插件。" : "";
+                RepositoryStatus.Text = _official.Count == 0 ? "暂无可下载的官方插件。" : $"官方插件 · {_official.Count} 个";
                 ShowRepository();
-                ShowSelection();
+                if (RepositoryToggle.IsKeyboardFocusWithin) RevealRepository();
             }
             catch (Exception ex)
             {
@@ -199,6 +148,8 @@ namespace deskmonitor
 
         private void ShowRepository()
         {
+            foreach (InstalledPluginCard card in PluginCards.Children)
+                card.SetUpdate(_official.FirstOrDefault(item => item.Id == card.Id));
             OfficialList.ItemsSource = _official.Select(plugin => new RepositoryRow(plugin,
                 _installed.FirstOrDefault(local => local.Manifest.Id == plugin.Id))).ToArray();
         }
@@ -234,7 +185,7 @@ namespace deskmonitor
                     Preference(plugin, true).Enabled = enabled;
                 }
                 _save();
-                Reload(plugin.Manifest.Id);
+                Reload();
                 SetOperation($"已{(existing == null ? "安装" : "更新")}「{plugin.Name}」{plugin.Manifest.Version}。");
             }
             catch (Exception ex) { SetOperation("无法安装官方插件。" + Environment.NewLine + ex.Message); }
@@ -244,8 +195,10 @@ namespace deskmonitor
         private void SetBusy(bool busy)
         {
             _busy = busy;
-            InstallButton.IsEnabled = RemoveButton.IsEnabled = RepositoryRefresh.IsEnabled =
-                SelectedUpdateButton.IsEnabled = OfficialList.IsEnabled = !busy;
+            InstallButton.IsEnabled = RepositoryRefresh.IsEnabled = OfficialList.IsEnabled = !busy;
+            RepositoryToggle.IsEnabled = !busy || RepositoryToggle.IsChecked == true;
+            foreach (InstalledPluginCard card in PluginCards.Children)
+                card.RemoveButton.IsEnabled = card.UpdateButton.IsEnabled = !busy;
         }
 
         private void OpenFolder_Click(object sender, RoutedEventArgs e)
@@ -261,44 +214,10 @@ namespace deskmonitor
             catch (Exception ex) { SetOperation("无法打开插件目录：" + ex.Message); }
         }
 
-        private void Enabled_Toggled(object sender, RoutedEventArgs e)
-        {
-            if (_updating || Selected == null) return;
-            Preference(Selected, true).Enabled = EnabledSwitch.IsOn;
-            _save();
-            ShowSelection();
-        }
-
-        private void ChooseInput_Click(object sender, RoutedEventArgs e)
-        {
-            var plugin = Selected;
-            string name = plugin?.Manifest.InputFileName;
-            if (name == null) return;
-            var picker = new OpenFileDialog { FileName = name, Filter = $"{name}|{name}", CheckFileExists = true };
-            if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
-            if (!string.Equals(Path.GetFileName(picker.FileName), name, StringComparison.OrdinalIgnoreCase))
-            {
-                SetOperation($"请选择 {name}。");
-                return;
-            }
-            Preference(plugin, true).InputFile = picker.FileName;
-            _save();
-            SetOperation("");
-            ShowSelection();
-        }
-
-        private void ClearInput_Click(object sender, RoutedEventArgs e)
-        {
-            if (Selected == null) return;
-            Preference(Selected, true).InputFile = null;
-            _save();
-            ShowSelection();
-        }
-
         private void Remove_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
-            var plugin = (sender as Button)?.Tag as InstalledPlugin ?? Selected;
+            var plugin = (sender as Button)?.Tag as InstalledPlugin;
             if (plugin == null || MessageBox.Show(Window.GetWindow(this), $"要移除「{plugin.Name}」吗？", "移除插件",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             try
@@ -308,7 +227,7 @@ namespace deskmonitor
                 if (_catalog.List().Any(installed => installed.Manifest.Id == plugin.Manifest.Id))
                     Preference(plugin, true).Enabled = false;
                 _save();
-                Reload(Selected?.Manifest.Id);
+                Reload();
                 SetOperation($"已移除 {plugin.Name}。");
             }
             catch (Exception ex) { SetOperation("移除失败：" + ex.Message); }

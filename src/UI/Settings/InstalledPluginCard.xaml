@@ -1,0 +1,36 @@
+<UserControl x:Class="deskmonitor.InstalledPluginCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
+             xmlns:local="clr-namespace:deskmonitor">
+    <ui:SettingsExpander x:Name="Group" Margin="0,0,0,4">
+        <ui:SettingsExpander.HeaderIcon>
+            <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.PuzzlePiece_20_Regular}" />
+        </ui:SettingsExpander.HeaderIcon>
+        <ui:ToggleSwitch x:Name="EnabledSwitch" OnContent="已启用" OffContent="已停用" />
+        <ui:SettingsExpander.Items>
+            <ui:SettingsCard ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
+                <StackPanel Margin="0,4,0,8">
+                    <TextBlock x:Name="DescriptionText" TextWrapping="Wrap" Margin="0,0,0,8" />
+                    <WrapPanel>
+                        <Button x:Name="UpdateButton" Content="更新" Visibility="Collapsed" Margin="0,0,8,4" />
+                        <Button x:Name="RemoveButton" Content="移除" Margin="0,0,0,4" />
+                    </WrapPanel>
+                    <local:PluginOpenView x:Name="OpenPlugin" Margin="0,4,0,0" />
+                    <Border x:Name="InputPanel" Margin="0,4,0,8">
+                        <StackPanel>
+                            <TextBlock x:Name="InputLabel" FontWeight="SemiBold" />
+                            <TextBlock x:Name="InputPathText" TextWrapping="Wrap" Margin="0,3,0,6" />
+                            <WrapPanel>
+                                <Button Content="选择文件…" Click="ChooseInput_Click" Margin="0,0,8,0" />
+                                <Button x:Name="ClearInputButton" Content="清除" Click="ClearInput_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <local:PluginPanelSettingsView x:Name="PanelSettings" Margin="0,4,4,8" />
+                    <StackPanel x:Name="Details" />
+                </StackPanel>
+            </ui:SettingsCard>
+        </ui:SettingsExpander.Items>
+    </ui:SettingsExpander>
+</UserControl>

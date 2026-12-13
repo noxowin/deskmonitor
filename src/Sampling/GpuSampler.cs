@@ -229,7 +229,7 @@ namespace deskmonitor
         private IntPtr _outBuf = Marshal.AllocHGlobal(64);
         private IntPtr _nameBuf = Marshal.AllocHGlobal((MaxEngineNameChars + 2) * 2);
 
-        // 设置 → 采样项目 → GPU → 温度单位 — written by the WPF UI thread (via
+        // 设置 → 外观 → 状态栏 → GPU → 温度单位 — written by the WPF UI thread (via
         // SystemSampler.SetGpuTempConfig), read on the taskbar thread each tick to format
         // GpuInfo.TemperatureText. Same single-writer volatile contract as SystemSampler's.
         private volatile bool _tempFahrenheit;
@@ -273,7 +273,7 @@ namespace deskmonitor
         /// counters.</summary>
         public bool NeedsPdhEngineData { get; private set; }
 
-        /// <param name="mode">Headline source (设置 → 采样项目 → GPU → 显示方式): the MAX
+        /// <param name="mode">Headline source (设置 → 模块 → GPU → 使用率计算方式): the MAX
         /// (the GPU default) or mean of per-adapter utilization, or one specific
         /// adapter's.</param>
         /// <param name="specificIndex">The "GPU N" number (<see cref="GpuInfo.Index"/>) for
@@ -362,11 +362,8 @@ namespace deskmonitor
                     break;
             }
 
-            // Headline temperature (设置 → 采样项目 → GPU → 温度来源): the hottest adapter,
-            // or the picked "GPU N"'s. An ABSENT pick falls back to the max (the pick
-            // survives, same rule as the utilization's Specific mode); a present-but-
-            // unsupported one (NaN) stays invalid → "--". No history — temperature has no
-            // chart, so a pick change has nothing to clear.
+            // 外观 → 状态栏 → GPU uses this adapter's reading, falling back to
+            // the hottest available reading if the selection has no valid sample.
             bool tempValid;
             double tempCelsius;
             if (tempIndex >= 0 && specificTempFound)

@@ -34,6 +34,7 @@ namespace deskmonitor
             && Manifest.Version == other.Manifest.Version && LastWriteTimeUtc == other.LastWriteTimeUtc
             && FileLength == other.FileLength && Name == other.Name
             && Manifest.IntervalSeconds == other.Manifest.IntervalSeconds && Manifest.LiveStatus == other.Manifest.LiveStatus
+            && Manifest.MultiDisplayItems == other.Manifest.MultiDisplayItems && Manifest.BatteryPanel == other.Manifest.BatteryPanel
             && Manifest.DevicePanel == other.Manifest.DevicePanel && Manifest.PanelSettings == other.Manifest.PanelSettings;
     }
 
@@ -257,6 +258,8 @@ namespace deskmonitor
 
         internal static void CheckCompatibility(Manifest manifest)
         {
+            if (manifest.DevicePanel && manifest.BatteryPanel)
+                throw new InvalidDataException("插件清单只能选择一种详情面板。");
             if (manifest.MinHostVersion != null)
             {
                 if (!Version.TryParse(manifest.MinHostVersion, out var minimum))
@@ -275,6 +278,8 @@ namespace deskmonitor
                     case "devicePanel":
                     case "panelSettings":
                     case "deviceSymbols":
+                    case "multiDisplayItems":
+                    case "batteryPanel":
                         break;
                     default:
                         if (string.IsNullOrWhiteSpace(capability) || capability.Length > 64)

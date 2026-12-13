@@ -378,9 +378,12 @@ namespace deskmonitor
             _taskbars.SetPlacement(_config.OverlayOnLeft != false, _config.OverlaySnapToStart == true);
             _taskbars.SetCompactLayout(_config.CompactLayout == true);
             _taskbars.SetShowSeparators(_config.ShowSeparators != false);
-            _taskbars.SetCenterSingleRows(_config.CenterSingleRows != false);
             _taskbars.SetSampleInterval(_config.SampleIntervalMs ?? 1000);
-            _taskbars.SetMetricSamplingMask(SamplingMaskOf(_config));
+            int samplingMask = SamplingMaskOf(_config);
+            // Normalize a hand-edited all-off file before later toggles recompute the mask.
+            if (samplingMask == SystemSampler.MaskCpu) _config.CpuSamplingEnabled = null;
+            _taskbars.SetMetricSamplingMask(samplingMask);
+            _taskbars.SetMetricDisplay(new MetricDisplay(_config.MetricDisplay, samplingMask));
             StartPluginWatcher();
             ApplyPluginSettings();
             _sampling.SetMergeByPath(_config.MergeSamePathProcesses != false);
@@ -427,10 +430,12 @@ namespace deskmonitor
             _settings?.RefreshAbout();   // the About page's live waveform (no-op unless showing)
             var plugins = _sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty;
             _settings?.RefreshPluginStatus(plugins);
-            var battery = plugins.Sections.FirstOrDefault(section => section.Id == PeripheralBatteryOptions.PluginId)?.BatteryReport;
-            if (battery != null && !ReferenceEquals(battery, _lastBatteryReport))
+            if (_pluginOrder.Observe(plugins)) UpdateOverlayOrder();
+            foreach (var section in plugins.Sections)
             {
-                _lastBatteryReport = battery;
+                var battery = section.BatteryReport;
+                if (battery == null || (_lastBatteryReports.TryGetValue(section.Id, out var last) && ReferenceEquals(last, battery))) continue;
+                _lastBatteryReports[section.Id] = battery;
                 if (battery.Notices.Count != 0) (_batteryNotices ??= new BatteryNotices()).Show(battery.Notices);
             }
         }
@@ -765,11 +770,9 @@ namespace deskmonitor
                 ThemeIndexOf(_config.Theme), OnThemeChanged, _config.AccentColor, OnAccentChanged,
                 DetailWindow.NormalizeOpacity(_config.DetailBackgroundOpacity), OnDetailOpacityChanged,
                 DetailWindow.NormalizeWidth(_config.DetailPanelWidth), OnDetailWidthChanged,
-                _config.CompactLayout == true, OnCompactLayoutChanged,
-                _config.ShowSeparators != false, OnShowSeparatorsChanged,
-                _config.CenterSingleRows != false, OnCenterSingleRowsChanged,
+                _config.CompactLayout == true, _config.ShowSeparators != false,
                 _pluginOrder.Resolve(_config.DisplayOrder, _config.ItemOrder),
-                _pluginOrder.Defaults, _pluginOrder.Names, OnItemOrderChanged,
+                _pluginOrder.Defaults, _pluginOrder.Names,
                 _config.FloatingMode == true, OnFloatingModeChanged,
                 _config.FloatingTopmost != false, OnFloatingTopmostChanged,
                 _config.FloatingAllowOutOfBounds == true, OnFloatingAllowOutOfBoundsChanged,
@@ -791,7 +794,7 @@ namespace deskmonitor
                 // 任务栏显示 / 温度来源 / 温度单位 — the 温度来源 picker shares the same
                 // adapter list.
                 GpuTaskbarContentIndexOf(_config), _config.GpuTempIndex ?? -1,
-                GpuTempUnitIndexOf(_config), OnGpuTaskbarContentChanged,
+                GpuTempUnitIndexOf(_config),
                 _config.NetAdapterId, _config.NetAdapterName,
                 EnumerateNetAdapters(), OnNetAdapterChanged,
                 _config.PublicIpEnabled != false, OnPublicIpLookupChanged,
@@ -803,6 +806,8 @@ namespace deskmonitor
                 }, owner => UpdateChecker.CheckNow(_config, TrySaveConfig, owner),
                 // The About page's live waveform reads the same latest snapshot.
                 () => _sampling.LatestSnapshot);
+            _settings.ConfigureMetricDisplay(_taskbars.Display);
+            _settings.ConfigureModules(_taskbars, _pluginOrder.KeyFor, _config.Modules, _config.Columns, ApplyBarDraft);
             _settings.Closed += (s, e) =>
             {
                 _settings = null;
@@ -857,30 +862,29 @@ namespace deskmonitor
             _settings?.SyncCompactLayout(on);
         }
 
-        private void OnShowSeparatorsChanged(bool on)
+        private bool ApplyBarDraft(BarDraft draft)
         {
-            _config.ShowSeparators = on ? (bool?)null : false;
-            TrySaveConfig();
-            _taskbars.SetShowSeparators(on);
-            Logger.Info($"显示分割线{(on ? "开启" : "关闭")}——重绘所有覆盖层");
-        }
-
-        private void OnCenterSingleRowsChanged(bool on)
-        {
-            _config.CenterSingleRows = on ? (bool?)null : false;
-            TrySaveConfig();
-            _taskbars.SetCenterSingleRows(on);
-            Logger.Info($"单项居中{(on ? "开启" : "关闭")}——重绘所有覆盖层");
-        }
-
-        private void OnItemOrderChanged(IReadOnlyList<int> order)
-        {
-            _config.DisplayOrder = order.SequenceEqual(_pluginOrder.Defaults) ? null
-                : order.Select(_pluginOrder.KeyFor).Where(key => key != null).ToList();
-            _config.ItemOrder = null;
-            TrySaveConfig();
+            // Save once, before changing live preferences or notifying any HWND.
+            if (draft.Display.VisibleMask(SamplingMaskOf(_config)) == 0) return false;
+            var pending = _config.CopyForSave();
+            draft.WriteTo(pending, _pluginOrder);
+            try { pending.Save(); }
+            catch (Exception ex)
+            {
+                Logger.Warn("状态栏草稿保存失败，保留原布局", ex);
+                return false;
+            }
+            bool gpuChanged = _config.GpuTaskbarContent != pending.GpuTaskbarContent ||
+                _config.GpuTempIndex != pending.GpuTempIndex || _config.GpuTempUnit != pending.GpuTempUnit;
+            draft.WriteTo(_config, _pluginOrder);
             CloseDetail();
-            UpdateOverlayOrder();
+            _taskbars.SetCompactLayout(draft.Compact);
+            _taskbars.SetShowSeparators(draft.Separators);
+            if (gpuChanged) _taskbars.SetGpuTempDisplay(draft.Gpu.Content, draft.Gpu.Index, draft.Gpu.Fahrenheit);
+            _taskbars.SetMetricDisplay(draft.Display);
+            _taskbars.SetModules(draft.Layout);
+            _taskbars.SetItemOrder(draft.Order);
+            return true;
         }
 
         // 设置 外观 → 悬浮模式 (or the right-click menu's checkable item): persist (null =
@@ -1070,7 +1074,7 @@ namespace deskmonitor
             _taskbars.SetMergeSamePathProcesses(on);
         }
 
-        // ---------- 设置 → 采样 → 磁盘: 显示方式 ----------
+        // ---------- 设置 → 模块 → 磁盘: 使用率计算方式 ----------
 
         // yaml DiskDisplay ↔ the settings combo index (0=所有磁盘平均 = yaml null, the
         // default — only non-default modes are written; 1=最高利用率 2=特定磁盘).
@@ -1091,7 +1095,7 @@ namespace deskmonitor
             _taskbars.SetDiskDisplay(modeIndex, diskIndex);
         }
 
-        // ---------- 设置 → 采样 → GPU: 显示方式 ----------
+        // ---------- 设置 → 模块 → GPU: 使用率计算方式 ----------
 
         // yaml GpuDisplay ↔ the settings combo index (1=最高利用率 = yaml null, the GPU
         // default — Task Manager's sidebar rule; 0=所有 GPU 平均 2=特定 GPU).
@@ -1110,7 +1114,7 @@ namespace deskmonitor
             _taskbars.SetGpuDisplay(modeIndex, gpuIndex);
         }
 
-        // ---------- 设置 → 采样 → GPU: 任务栏显示 / 温度来源 / 温度单位 ----------
+        // ---------- 设置 → 外观 → 状态栏 → GPU: 任务栏显示 / 温度来源 / 温度单位 ----------
 
         // yaml GpuTaskbarContent ↔ the 任务栏显示 combo index (0=使用率 = yaml null, the
         // default; 1=温度 2=使用率+温度).
@@ -1122,24 +1126,7 @@ namespace deskmonitor
         private static int GpuTempUnitIndexOf(AppSettings c)
             => c.GpuTempUnit == GpuTempUnit.Fahrenheit ? 1 : 0;
 
-        // 任务栏显示 / 温度来源 / 温度单位 combo changed: persist (the pick ≥0 and the
-        // unit are KEPT when the content returns to 使用率, so switching back restores
-        // them — same keep rule as GpuDisplayIndex) and push to the taskbar thread.
-        // SetGpuTempDisplay posts WM_APP_SET_METRICS — unlike 显示方式 — because the row
-        // count (and so the overlay's layout width) changes with the content.
-        private void OnGpuTaskbarContentChanged(int contentIndex, int tempIndex, bool fahrenheit)
-        {
-            var content = contentIndex == 1 ? GpuTaskbarContent.Temperature
-                        : contentIndex == 2 ? GpuTaskbarContent.Both
-                        : GpuTaskbarContent.Usage;
-            _config.GpuTaskbarContent = content == GpuTaskbarContent.Usage ? (GpuTaskbarContent?)null : content;
-            _config.GpuTempIndex = tempIndex >= 0 ? tempIndex : (int?)null;   // -1/absent = 最高温度
-            _config.GpuTempUnit = fahrenheit ? GpuTempUnit.Fahrenheit : (GpuTempUnit?)null;
-            TrySaveConfig();
-            _taskbars.SetGpuTempDisplay(content, tempIndex, fahrenheit);
-        }
-
-        // ---------- 设置 → 采样 → 网络: 适配器 ----------
+        // ---------- 设置 → 模块 → 网络: 适配器 ----------
 
         // The 适配器 combo's items: every non-loopback adapter (virtual ones included —
         // an explicit pick is exactly how the user watches a VPN/vEthernet adapter),
@@ -1190,7 +1177,7 @@ namespace deskmonitor
             _taskbars.SetClashApi(enabled, _config.ClashApiAddress, _config.ClashApiSecret);
         }
 
-        // ---------- 设置 → 采样 → 网络: 公网 IP ----------
+        // ---------- 设置 → 模块 → 网络: 公网 IP ----------
 
         // 公网 IP toggle: persist (null = on, the default — only the disabled state is
         // written) and push to the taskbar thread; NetInfoSampler's poll thread drops its
@@ -1242,8 +1229,8 @@ namespace deskmonitor
             new PluginCatalog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "plugins"));
         private readonly PluginDisplayOrder _pluginOrder = new PluginDisplayOrder();
         private PluginFolderWatcher _pluginWatcher;
-        private int _batteryRefreshVersion;
-        private BatteryReport _lastBatteryReport;
+        private readonly Dictionary<string, int> _batteryRefreshVersions = new();
+        private readonly Dictionary<string, BatteryReport> _lastBatteryReports = new();
         private BatteryNotices _batteryNotices;
 
         private void StartPluginWatcher()
@@ -1260,10 +1247,14 @@ namespace deskmonitor
             catch (Exception ex) { Logger.Warn("无法监视插件目录", ex); }
         }
 
+        private void ApplyModules() => _taskbars.SetModules(
+            new ModuleLayout(_pluginOrder.Defaults, _pluginOrder.KeyFor, _config.Modules, _config.Columns, _taskbars.Display));
+
         private void UpdateOverlayOrder()
         {
             int[] order = _pluginOrder.Resolve(_config.DisplayOrder, _config.ItemOrder);
             _taskbars.SetItemOrder(order);
+            ApplyModules();
             _settings?.UpdateItemOrder(order, _pluginOrder.Defaults, _pluginOrder.Names);
         }
 
@@ -1274,6 +1265,8 @@ namespace deskmonitor
                 var preferences = _config.Plugins ?? new List<PluginPreference>();
                 var installed = _pluginCatalog.List();
                 _pluginOrder.Update(installed);
+                string legacyOwner = _pluginOrder.MigrateLegacy(_config);
+                if (legacyOwner != null) PeripheralBatteryMonitor.ImportLegacyHistory(legacyOwner);
                 UpdateOverlayOrder();
                 var enabled = installed.Select(plugin =>
                 {
@@ -1281,7 +1274,7 @@ namespace deskmonitor
                     return (saved?.Enabled ?? plugin.SingleFile)
                         ? new PluginActivation(plugin, plugin.Manifest.InputFileName != null ? saved?.InputFile : null,
                             _pluginOrder.SlotFor(plugin), saved,
-                            plugin.Manifest.Id == PeripheralBatteryOptions.PluginId ? _batteryRefreshVersion : 0) : null;
+                            _batteryRefreshVersions.TryGetValue(plugin.Manifest.Id, out int version) ? version : 0) : null;
                 }).Where(plugin => plugin != null).ToArray();
                 _sampling.SetPlugins(enabled);
                 bool WasDisabled(int slot) => slot >= TaskbarWindow.FirstPluginSlot
@@ -1314,22 +1307,24 @@ namespace deskmonitor
             SetDevice = ChangeBatteryDevice, ClearHistory = ClearBatteryHistory,
         };
 
-        private void RefreshBattery()
+        private void RefreshBattery(string pluginId)
         {
-            unchecked { _batteryRefreshVersion++; }
+            _batteryRefreshVersions.TryGetValue(pluginId, out int version);
+            _batteryRefreshVersions[pluginId] = unchecked(version + 1);
             ApplyPluginSettings();
         }
 
-        private void ClearBatteryHistory(string id)
+        private void ClearBatteryHistory(string pluginId, string id)
         {
-            PluginSampler.RequestBatteryHistoryClear(id);
-            RefreshBattery();
+            PluginSampler.RequestBatteryHistoryClear(pluginId, id);
+            RefreshBattery(pluginId);
         }
 
-        private void ChangeBatteryOrder(string[] order)
+        private void ChangeBatteryOrder(string pluginId, string[] order)
         {
-            var preference = GetPluginPreference(PeripheralBatteryOptions.PluginId);
+            var preference = GetPluginPreference(pluginId);
             // Keep the places of disconnected devices when changing the order of the visible ones.
+            PluginDisplayOrder.ReorderItems(_config.DisplayOrder, pluginId, order);
             var remaining = new Queue<string>(order);
             var present = new HashSet<string>(order, StringComparer.OrdinalIgnoreCase);
             preference.RowOrder = (preference.RowOrder ?? new List<string>()).Where(id => !string.IsNullOrEmpty(id))
@@ -1339,10 +1334,10 @@ namespace deskmonitor
             ApplyPluginSettings();
         }
 
-        private void ChangeBatteryDevice(string id, BatteryDevicePreference device)
+        private void ChangeBatteryDevice(string pluginId, string id, BatteryDevicePreference device)
         {
             if (string.IsNullOrEmpty(id)) return;
-            var preference = GetPluginPreference(PeripheralBatteryOptions.PluginId);
+            var preference = GetPluginPreference(pluginId);
             var battery = preference.Battery ?? (preference.Battery = new PeripheralBatteryOptions());
             var devices = battery.Copy().Devices;
             if (string.IsNullOrEmpty(device.Alias) && device.LowThreshold == 0) devices.Remove(id);

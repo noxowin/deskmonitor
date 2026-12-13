@@ -24,17 +24,22 @@ namespace deskmonitor
             }
         }
 
+        private static float FitPluginIcon(int requested, float available) =>
+            Math.Max(0, Math.Min(requested, available - 1f));
+
         private static void DrawPluginIcon(IComObject<ID2D1DeviceContext> context, RenderState state,
-            D2D_RECT_F cell, PluginRow row)
+            D2D_RECT_F cell, PluginRow row, ModuleMark custom = null)
         {
-            float size = Math.Min(21f, Math.Min(cell.right - cell.left, cell.bottom - cell.top) - 1f);
+            float size = FitPluginIcon(state.Type.IconSize, Math.Min(cell.right - cell.left, cell.bottom - cell.top));
             if (size <= 0) return;
             float centerX = (cell.left + cell.right) / 2f;
             float centerY = (cell.top + cell.bottom) / 2f;
             uint neutral = state.LightTaskbar ? 0x242424u : 0xFFFFFFu;
             uint accent = PluginIconColor(row.Indicator, state.LightTaskbar, neutral);
             var brush = state.PluginStatusBrush;
-            if (row.Symbol != null)
+            if (custom != null)
+                DrawModuleMark(context, state, custom, cell, size, true);
+            else if (row.Symbol != null)
             {
                 var shape = ResolvePluginSymbol(state, row.Symbol);
                 var target = context.Object;
@@ -75,7 +80,7 @@ namespace deskmonitor
             else
             {
                 SetBrushColor(brush, accent);
-                context.DrawText(row.Glyph, state.BatteryRingIconFormat, cell, brush);
+                DrawFittedGlyph(context, state, row.Glyph, state.Type.Symbol, cell, size, brush);
             }
 
             if (row.Badge is int badge)

@@ -155,7 +155,7 @@ namespace deskmonitor
         // UI → taskbar: the sampling interval changed (settings 采样间隔) —
         // re-arm the WM_TIMER with TaskbarWindow._sampleIntervalMs.
         public const uint WM_APP_SET_INTERVAL = WM_APP + 4;
-        // UI → taskbar: a per-metric sampling switch flipped (设置 → 采样) — the new mask
+        // UI → taskbar: a per-metric sampling switch flipped (设置 → 模块) — the new mask
         // was already pushed to the sampler; re-sample + redraw NOW so a disabled slot
         // shows "--" immediately instead of waiting out the current timer interval.
         public const uint WM_APP_SET_METRICS = WM_APP + 5;

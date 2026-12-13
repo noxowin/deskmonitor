@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace deskmonitor
 {
     /// <summary>
-    /// 设置 → 采样项目 → 合并相同程序: merges the per-process list rows that share an exe
+    /// 设置 → 外观 → 面板 → 合并相同程序: merges the per-process list rows that share an exe
     /// path into one row — every numeric value is summed, the member count rides on
     /// <see cref="ProcessInfo.Count"/> (shown as a "×N" row tag — ProcessInfo.TagText) and
     /// the member PIDs on <see cref="ProcessInfo.Pids"/> (the row's 结束进程 targets). Rows without a path (protected/system processes the sampler can't

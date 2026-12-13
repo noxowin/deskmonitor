@@ -8,7 +8,7 @@ namespace deskmonitor
 {
     /// <summary>
     /// Disk detail panel: a header with the live headline utilization (mean / max across
-    /// disks or one specific disk's — 设置 → 采样 → 磁盘 → 显示方式), a 60s history area
+    /// disks or one specific disk's — 设置 → 模块 → 磁盘 → 使用率计算方式), a 60s history area
     /// chart, one tab per physical disk (model name,
     /// SSD/HDD type, utilization, read/write speeds, average response time — Task Manager's
     /// own metrics, see <see cref="DiskSampler"/>), and a per-process list of each process's

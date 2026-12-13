@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -35,13 +36,13 @@ namespace deskmonitor
             OpenPlugin.SetPlugin(devices ? null : section?.Plugin);
             PanelSettings.SetPlugin(devices ? section.Plugin : null);
             DevicePanel.Refresh(section);
-            if (section?.BatteryOptions != null || _target.DeviceId != null || _target.IsOverflow || (_battery != null && section == null))
+            if (section?.BatteryOptions != null || (_battery != null && section == null))
             {
                 if (_battery == null)
                 {
                     _battery = new PeripheralBatteryView();
                     _battery.Attach(_batteryActions, _changeVisibility);
-                    _battery.ConfigureFlyout(_target.DeviceId);
+                    _battery.ConfigureFlyout(_target.ItemId);
                     BatteryHost.Content = _battery;
                 }
                 ReadingsScroll.Visibility = Visibility.Collapsed;
@@ -53,11 +54,14 @@ namespace deskmonitor
             {
                 BatteryHost.Visibility = Visibility.Collapsed;
                 ReadingsScroll.Visibility = devices ? Visibility.Collapsed : Visibility.Visible;
-                Readings.Refresh(devices ? null : section);
+                Readings.Refresh(devices ? null : section, _target.ItemId);
                 if (section != null) TitleText.Text = section.Name;
             }
             string status = section?.Status;
-            if (string.IsNullOrEmpty(status) && _target.DeviceId == null && (section?.DetailRows.Count ?? 0) == 0) status = "暂无数据";
+            if (!devices && _battery == null && _target.ItemId != null
+                && section?.Rows.Any(row => StringComparer.OrdinalIgnoreCase.Equals(row.Id, _target.ItemId)) != true)
+                status = "当前显示项暂不可用";
+            if (string.IsNullOrEmpty(status) && _target.ItemId == null && (section?.DetailRows.Count ?? 0) == 0) status = "暂无数据";
             StatusText.Text = status;
             StatusText.Visibility = devices || string.IsNullOrEmpty(status) ? Visibility.Collapsed : Visibility.Visible;
         }

@@ -41,6 +41,7 @@ namespace deskmonitor
     /// </summary>
     public sealed class AppSettings
     {
+        internal AppSettings CopyForSave() => (AppSettings)MemberwiseClone();
         /// <summary>
         /// Whether the user has allowed the app to always run elevated. null = never
         /// asked (first run) → the consent dialog shows. Only ever written as true;
@@ -101,11 +102,16 @@ namespace deskmonitor
         /// </summary>
         public bool? ShowSeparators { get; set; }
 
-        /// <summary>单项居中（设置 → 外观），null = 开启。</summary>
+        /// <summary>兼容旧配置。单项始终居中，下次应用状态栏设置时清除。</summary>
         public bool? CenterSingleRows { get; set; }
 
+        /// <summary>按内置指标键保存显示偏好。缺省时显示所有正在采样的指标并沿用默认标签。</summary>
+        public Dictionary<string, MetricDisplayOption> MetricDisplay { get; set; }
+        public Dictionary<string, ModulePreference> Modules { get; set; }
+        public Dictionary<int, ColumnPreference> Columns { get; set; }
+
         /// <summary>
-        /// 任务栏窗口与悬浮窗口的采样项目顺序（设置 → 外观 → 项目顺序）。值为点击槽位
+        /// 任务栏窗口与悬浮窗口的采样项目顺序（设置 → 外观 → 状态栏）。值为点击槽位
         /// 0=CPU、1=内存、2=磁盘、3=GPU、4=网络、5=插件；null = 按编号排序。
         /// 读取时会去除重复、非法项并补齐缺项，关闭采样的项目仍保留在顺序中。
         /// </summary>
@@ -198,7 +204,7 @@ namespace deskmonitor
         public int? SampleIntervalMs { get; set; }
 
         /// <summary>
-        /// Per-metric sampling switches (设置 → 采样, one toggle per metric). null = enabled
+        /// Per-metric sampling switches (设置 → 模块, one toggle per metric). null = enabled
         /// (the default — only the disabled state is ever written). At least one metric stays
         /// enabled; a hand-edited all-off config falls back to CPU at runtime. A disabled
         /// metric's samplers are skipped entirely (<see cref="TaskbarWindow.SetMetricSamplingMask"/>
@@ -216,7 +222,7 @@ namespace deskmonitor
         public List<PluginPreference> Plugins { get; set; }
 
         /// <summary>
-        /// 合并相同程序 (设置 → 采样项目): null = on (the default — same-exe-path rows in
+        /// 合并相同程序 (设置 → 外观 → 面板): null = on (the default — same-exe-path rows in
         /// the five per-process detail lists merge into one, values summed, the member count
         /// shown as a "×N" tag chip next to the name; only the disabled state is ever
         /// written). Merging happens BEFORE the top-8 cut (<see cref="ProcessListMerger"/>;
@@ -226,7 +232,7 @@ namespace deskmonitor
         public bool? MergeSamePathProcesses { get; set; }
 
         /// <summary>
-        /// 磁盘显示方式 (设置 → 采样项目 → 磁盘): what the headline disk utilization is —
+        /// 磁盘显示方式 (设置 → 模块 → 磁盘): what the headline disk utilization is —
         /// Average (null, the default — only non-default modes are written), Max (最高利用率
         /// across disks) or Specific (<see cref="DiskDisplayIndex"/>'s one disk; a missing
         /// specific disk falls back to the remaining disks' mean until it returns). Pushed
@@ -242,7 +248,7 @@ namespace deskmonitor
         public int? DiskDisplayIndex { get; set; }
 
         /// <summary>
-        /// GPU 显示方式 (设置 → 采样项目 → GPU): what the headline GPU utilization is —
+        /// GPU 显示方式 (设置 → 模块 → GPU): what the headline GPU utilization is —
         /// Max (null, the default — Task Manager's sidebar rule), Average (所有 GPU 平均) or
         /// Specific (<see cref="GpuDisplayIndex"/>'s one adapter; a missing specific adapter
         /// falls back to the remaining adapters' max until it returns). Pushed live via
@@ -259,7 +265,7 @@ namespace deskmonitor
         public int? GpuDisplayIndex { get; set; }
 
         /// <summary>
-        /// GPU 任务栏显示 (设置 → 采样项目 → GPU): what the taskbar GPU slot shows —
+        /// GPU 任务栏显示 (设置 → 外观 → 状态栏 → GPU): what the taskbar GPU slot shows —
         /// utilization (null, the default), the temperature, or <see cref="GpuTaskbarContent.Both"/>
         /// (two stacked rows: the utilization row plus a temperature row). Orthogonal to
         /// <see cref="GpuSamplingEnabled"/> (采样 gates the data, this gates the row) and to
@@ -281,7 +287,7 @@ namespace deskmonitor
         public int? GpuTempIndex { get; set; }
 
         /// <summary>
-        /// GPU 温度单位 (设置 → 采样项目 → GPU): display unit for GPU temperatures — the
+        /// GPU 温度单位 (设置 → 外观 → 状态栏 → GPU): display unit for GPU temperatures — the
         /// taskbar row and the detail popup's per-adapter 温度 both follow it. null = 摄氏度
         /// (the default — only 华氏度 is ever written). Pure display-side conversion; the
         /// snapshot always carries Celsius.
@@ -289,7 +295,7 @@ namespace deskmonitor
         public GpuTempUnit? GpuTempUnit { get; set; }
 
         /// <summary>
-        /// 网络适配器 (设置 → 采样项目 → 网络): the NetworkInterface.Id (GUID) of the adapter
+        /// 网络适配器 (设置 → 模块 → 网络): the NetworkInterface.Id (GUID) of the adapter
         /// to sample, null = 自动 (the default — the sampler picks the Up, non-virtual
         /// adapter carrying the most traffic, re-selecting when it goes silent or vanishes).
         /// A pinned adapter that disappears or goes down falls back to 自动 and resumes
@@ -305,7 +311,7 @@ namespace deskmonitor
         public string NetAdapterName { get; set; }
 
         /// <summary>
-        /// 公网 IP 查询 (设置 → 采样项目 → 网络): null = on (the default — the Network
+        /// 公网 IP 查询 (设置 → 模块 → 网络): null = on (the default — the Network
         /// detail panel shows the public IPv4/IPv6, fetched from the what-is-my-ip
         /// endpoints in <see cref="NetInfoSampler"/>, plus the 公网延迟 ICMP ping to
         /// www.baidu.com); only the disabled state is ever written. Off stops BOTH the
@@ -316,7 +322,7 @@ namespace deskmonitor
         public bool? PublicIpEnabled { get; set; }
 
         /// <summary>
-        /// Clash/Mihomo integration switch (设置 → 采样项目 → 网络 → Clash/Mihomo 卡片):
+        /// Clash/Mihomo integration switch (设置 → 模块 → 网络 → Clash/Mihomo 卡片):
         /// null = on (the default — the core at <see cref="ClashApiAddress"/>, or the
         /// 127.0.0.1:9090 default when that's unset, is polled and its proxied per-process
         /// traffic joins the Network list as "Clash"-tagged rows); only the disabled
@@ -326,7 +332,7 @@ namespace deskmonitor
         public bool? ClashEnabled { get; set; }
 
         /// <summary>
-        /// Clash/Mihomo external-controller address (设置 → 采样项目 → 网络 → Clash/Mihomo):
+        /// Clash/Mihomo external-controller address (设置 → 模块 → 网络 → Clash/Mihomo):
         /// "host:port" (an http:// prefix is tolerated), null/empty = the conventional
         /// <see cref="ClashSampler.DefaultAddress"/> (127.0.0.1:9090) — a stock core works
         /// with zero setup, and only a custom address is ever written here. Pushed live via

@@ -4,15 +4,7 @@
              xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
              xmlns:local="clr-namespace:deskmonitor">
     <StackPanel>
-        <TextBlock Text="采集与显示" FontWeight="SemiBold" Margin="0,0,0,6" />
-        <ui:SettingsCard Header="任务栏电量样式" Margin="0,0,0,4">
-            <ComboBox x:Name="TaskbarStyleBox" SelectedValuePath="Tag" SelectionChanged="Choice_Changed"
-                      AutomationProperties.Name="任务栏电量样式" MinWidth="132">
-                <ComboBoxItem Tag="{x:Static local:BatteryTaskbarStyle.IconAndPercent}" Content="图标加百分比" />
-                <ComboBoxItem Tag="{x:Static local:BatteryTaskbarStyle.SegmentedRing}" Content="分段进度环" />
-                <ComboBoxItem Tag="{x:Static local:BatteryTaskbarStyle.ColorRing}" Content="颜色进度环" />
-            </ComboBox>
-        </ui:SettingsCard>
+        <TextBlock Text="采集与历史" FontWeight="SemiBold" Margin="0,0,0,6" />
         <ui:SettingsCard Header="检查电量间隔" Margin="0,0,0,4">
             <ComboBox x:Name="IntervalBox" SelectedValuePath="Tag" SelectionChanged="Choice_Changed"
                       AutomationProperties.Name="检查电量间隔" MinWidth="84">

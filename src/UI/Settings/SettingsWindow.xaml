@@ -95,14 +95,9 @@
                         <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.PaintBrush_20_Regular}" />
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
-                <ui:NavigationViewItem x:Name="NavSampling" Content="采样项目">
+                <ui:NavigationViewItem x:Name="NavModules" Content="模块">
                     <ui:NavigationViewItem.Icon>
                         <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Gauge_20_Regular}" />
-                    </ui:NavigationViewItem.Icon>
-                </ui:NavigationViewItem>
-                <ui:NavigationViewItem x:Name="NavPlugins" Content="插件">
-                    <ui:NavigationViewItem.Icon>
-                        <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.PuzzlePiece_20_Regular}" />
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
             </ui:NavigationView.MenuItems>
@@ -168,8 +163,68 @@
                     </StackPanel>
                 </local:TouchDragScrollViewer>
 
-                <local:TouchDragScrollViewer x:Name="AppearancePage"
-                                             Visibility="Collapsed"
+                <TabControl x:Name="AppearancePage" Margin="36,2,24,8" Visibility="Collapsed"
+                            Style="{DynamicResource TabControlPivotStyle}">
+                    <TabItem x:Name="BarTab" Header="状态栏" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
+                    <Grid x:Name="PreviewPage">
+                    <Grid.Resources>
+                        <BooleanToVisibilityConverter x:Key="SectionVisibility" />
+                    </Grid.Resources>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                        <StackPanel Margin="0,8,10,2">
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="ModulePicker" Width="164" DisplayMemberPath="Name"
+                                          AutomationProperties.Name="选择模块" ToolTip="也可选择隐藏或未启用的模块" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
+                                    <TextBlock Text="点击选择模块，拖动调整顺序" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="PreviewStatus" Text="等待预览" FontSize="12" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Content="恢复默认排序" Click="ResetItemOrder_Click"
+                                        ToolTip="恢复模块顺序，保留各列宽度和模块样式" />
+                            </Grid>
+                            <Border x:Name="PreviewSurface" ClipToBounds="True" Background="#25272B" CornerRadius="8" Padding="12,10" MinHeight="72" MaxHeight="124">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Image x:Name="ModulePreview" Stretch="Uniform" StretchDirection="DownOnly"
+                                           Cursor="Hand" ToolTip="点击选择，拖动排序，按 Esc 取消拖动"
+                                           MouseLeftButtonDown="Preview_Press" MouseMove="Preview_Move"
+                                           MouseLeftButtonUp="Preview_Release" LostMouseCapture="Preview_Cancel"
+                                           SizeChanged="Preview_SizeChanged" />
+                                    <Canvas x:Name="SelectionLayer" IsHitTestVisible="False" />
+                                    <Canvas x:Name="DragLayer" IsHitTestVisible="False" />
+                                </Grid>
+                            </Border>
+                            <DockPanel Margin="0,8,0,0">
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button x:Name="DiscardDraft" Content="撤销更改" IsEnabled="False" Click="DiscardDraft_Click" Margin="0,0,8,0" />
+                                    <Button x:Name="ApplyDraft" Content="应用" MinWidth="78" IsEnabled="False" Click="ApplyDraft_Click"
+                                            Style="{DynamicResource AccentButtonStyle}" />
+                                </StackPanel>
+                                <TextBlock x:Name="DraftStatus" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"
+                                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </DockPanel>
+                            <UniformGrid x:Name="BarSections" Rows="1" Columns="4" Margin="0,12,0,0"
+                                         AutomationProperties.Name="状态栏设置分类">
+                                <RadioButton x:Name="LayoutSection" Content="排列与列宽" IsChecked="True"
+                                             Style="{DynamicResource {x:Type ToggleButton}}" Margin="0,0,6,0" />
+                                <RadioButton x:Name="ContentSection" Content="读数与标签"
+                                             Style="{DynamicResource {x:Type ToggleButton}}" Margin="0,0,6,0" />
+                                <RadioButton x:Name="StyleSection" Content="字体与图标"
+                                             Style="{DynamicResource {x:Type ToggleButton}}" Margin="0,0,6,0" />
+                                <RadioButton x:Name="GeneralSection" Content="整体设置"
+                                             Style="{DynamicResource {x:Type ToggleButton}}" />
+                            </UniformGrid>
+                        </StackPanel>
+                    <local:TouchDragScrollViewer x:Name="BarEditorScroll" Grid.Row="1"
                                              VerticalScrollBarVisibility="Auto"
                                              Style="{DynamicResource {x:Type ScrollViewer}}"
                                              IsEnableSmoothManipulating="False" PanningMode="None"
@@ -177,28 +232,213 @@
                     <local:TouchDragScrollViewer.Physics>
                         <local:SnappyScrollPhysics />
                     </local:TouchDragScrollViewer.Physics>
-                    <StackPanel Margin="44,0,44,32">
+                    <StackPanel Margin="0,8,10,30">
+                        <StackPanel Visibility="{Binding ElementName=LayoutSection, Path=IsChecked, Converter={StaticResource SectionVisibility}}">
+                            <ui:SettingsCard Header="模块排列" ContentAlignment="Vertical"
+                                             HorizontalContentAlignment="Stretch" Margin="0,0,0,4">
+                                <StackPanel Margin="0,8,0,0">
+                                    <WrapPanel>
+                                        <ComboBox x:Name="ModulePlacement" Width="168" AutomationProperties.Name="排列方式" Margin="0,0,8,6">
+                                            <ComboBoxItem Content="单行 · 独占一格" />
+                                            <ComboBoxItem Content="半行 · 上下排列" />
+                                        </ComboBox>
+                                        <Button x:Name="MoveEarlier" Content="前移" Margin="0,0,6,6" />
+                                        <Button x:Name="MoveLater" Content="后移" Margin="0,0,12,6" />
+                                        <Button x:Name="ResetModule" Content="重置此项" ToolTip="重置当前模块的排列和样式，保留列宽与间距" Margin="0,0,0,6" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="ModuleHint" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,6"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </ui:SettingsCard>
+                            <ui:SettingsCard x:Name="ColumnCard" Header="整列宽度与间距" Visibility="Collapsed"
+                                             ContentAlignment="Vertical" HorizontalContentAlignment="Stretch" Margin="0,0,0,4">
+                                <StackPanel Margin="0,8,0,0">
+                                    <WrapPanel>
+                                        <ComboBox x:Name="ColumnPicker" Width="236" Margin="0,0,8,6"
+                                                  AutomationProperties.Name="选择整列"
+                                                  ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=SelectedItem}" />
+                                        <Button x:Name="AutoColumnWidth" Content="自动列宽" Margin="0,0,8,6"
+                                                ToolTip="恢复自动宽度，保留本列间距" />
+                                        <Button x:Name="ResetColumn" Content="重置此列" Margin="0,0,0,6"
+                                                ToolTip="恢复自动列宽和零间距，保留各模块的图标与字体设置" />
+                                    </WrapPanel>
+                                    <DockPanel Margin="0,4,0,0">
+                                        <TextBlock DockPanel.Dock="Left" Text="列宽" Width="78" VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right" x:Name="ColumnWidthText"
+                                                   TextAlignment="Right" Width="66" VerticalAlignment="Center" />
+                                        <Slider x:Name="ColumnWidthSlider" Minimum="0" Maximum="200" IsSnapToTickEnabled="True"
+                                                AutomationProperties.Name="列宽" local:TouchDragScrollViewer.TouchDragExcluded="True"
+                                                ToolTip="拖到最左侧收紧此列。点击「自动列宽」恢复默认留白。" />
+                                    </DockPanel>
+                                    <DockPanel Margin="0,4,0,0">
+                                        <TextBlock DockPanel.Dock="Left" Text="列后间距" Width="78" VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right" x:Name="ColumnGapText"
+                                                   TextAlignment="Right" Width="66" VerticalAlignment="Center" />
+                                        <Slider x:Name="ColumnGapSlider" Minimum="0" Maximum="24" IsSnapToTickEnabled="True"
+                                                AutomationProperties.Name="列后间距" local:TouchDragScrollViewer.TouchDragExcluded="True"
+                                                ToolTip="当前列与右侧下一列的额外间距，末列不留间距。" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="DimensionHint" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </ui:SettingsCard>
+                        </StackPanel>
 
-                        <TextBlock Style="{StaticResource PageTitleStyle}" Text="外观" />
+                        <StackPanel Visibility="{Binding ElementName=ContentSection, Path=IsChecked, Converter={StaticResource SectionVisibility}}">
+                            <ui:SettingsCard x:Name="ModuleLabelCard" Header="标签样式" ContentAlignment="Vertical"
+                                             HorizontalContentAlignment="Stretch" Margin="0,0,0,4">
+                                <WrapPanel Margin="0,6,0,0">
+                                    <ComboBox x:Name="ModuleLabel" Width="164" AutomationProperties.Name="标签样式" Margin="0,0,12,4" />
+                                    <TextBox x:Name="ModuleText" Width="100" MaxLength="4" Margin="0,0,8,4" AutomationProperties.Name="自定义文字" />
+                                    <TextBox x:Name="ModuleDownText" Width="100" MaxLength="4" Margin="0,0,8,4"
+                                             AutomationProperties.Name="下载标签" ui:ControlHelper.PlaceholderText="下载" />
+                                    <ui:ToggleSwitch x:Name="ModuleVisible" OnContent="显示" OffContent="隐藏" AutomationProperties.Name="在任务栏显示" />
+                                </WrapPanel>
+                            </ui:SettingsCard>
+                            <ui:SettingsCard x:Name="PluginStyleCard" Header="插件显示" Margin="0,0,0,4">
+                                <ComboBox x:Name="ModulePluginStyle" MinWidth="148">
+                                    <ComboBoxItem Content="跟随插件" />
+                                    <ComboBoxItem Content="只显示图标" />
+                                    <ComboBoxItem Content="只显示读数" />
+                                    <ComboBoxItem Content="图标和读数" />
+                                    <ComboBoxItem Content="隐藏" />
+                                    <ComboBoxItem x:Name="PluginColorRing" Content="彩色电量环" />
+                                    <ComboBoxItem x:Name="PluginSegmentedRing" Content="分段电量环" />
+                                </ComboBox>
+                            </ui:SettingsCard>
+                            <StackPanel x:Name="GpuOptions" Visibility="Collapsed">
+                                <ui:SettingsCard Margin="0,0,0,4" Header="GPU 读数">
+                                    <ComboBox x:Name="GpuContentCombo" MinWidth="150" SelectionChanged="GpuContentCombo_SelectionChanged">
+                                        <ComboBoxItem Content="使用率（默认）" />
+                                        <ComboBoxItem Content="温度" />
+                                        <ComboBoxItem Content="使用率 + 温度" />
+                                    </ComboBox>
+                                </ui:SettingsCard>
+                                <ui:SettingsCard x:Name="GpuTemperatureCard" Header="温度来源与单位" Margin="0,0,0,4"
+                                                 Description="同时用于状态栏和 GPU 详情面板。" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
+                                    <WrapPanel Margin="0,4,0,0">
+                                        <ComboBox x:Name="GpuTempPickCombo" MinWidth="220" MaxWidth="330" Margin="0,4,8,0"
+                                                  AutomationProperties.Name="温度来源" SelectionChanged="GpuContentCombo_SelectionChanged" />
+                                        <ComboBox x:Name="GpuTempUnitCombo" MinWidth="140" Margin="0,4,0,0"
+                                                  AutomationProperties.Name="温度单位" SelectionChanged="GpuContentCombo_SelectionChanged">
+                                            <ComboBoxItem Content="摄氏度（默认）" />
+                                            <ComboBoxItem Content="华氏度" />
+                                        </ComboBox>
+                                    </WrapPanel>
+                                </ui:SettingsCard>
+                            </StackPanel>
+                            <ui:SettingsCard x:Name="MeterCard" Header="百分比显示" Margin="0,0,0,4">
+                                <ComboBox x:Name="MeterMode" MinWidth="150">
+                                    <ComboBoxItem Content="数字" />
+                                    <ComboBoxItem Content="图标进度环" />
+                                    <ComboBoxItem Content="进度环和数字" />
+                                </ComboBox>
+                            </ui:SettingsCard>
+                        </StackPanel>
 
-                        <ui:SettingsCard Header="主题"
-                                         Margin="0,0,0,4">
-                            <ui:SettingsCard.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Color_20_Regular}" />
-                            </ui:SettingsCard.HeaderIcon>
-                            <ComboBox x:Name="ThemeCombo" MinWidth="140" SelectionChanged="ThemeCombo_SelectionChanged">
-                                <ComboBoxItem Content="跟随系统" />
-                                <ComboBoxItem Content="浅色" />
-                                <ComboBoxItem Content="深色" />
-                            </ComboBox>
-                        </ui:SettingsCard>
+                        <StackPanel Visibility="{Binding ElementName=StyleSection, Path=IsChecked, Converter={StaticResource SectionVisibility}}">
+                            <ui:SettingsCard x:Name="TypographyCard" Header="字体与大小" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch" Margin="0,0,0,4">
+                                <StackPanel Margin="0,8,0,0">
+                                    <WrapPanel>
+                                        <ComboBox x:Name="ModuleFont" Width="280" MaxDropDownHeight="360" Margin="0,0,8,0"
+                                                  AutomationProperties.Name="模块字体" TextSearch.TextPath="DisplayName" ToolTip="悬停可预览状态栏效果，点击选用"
+                                                  ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                                                  VirtualizingPanel.VirtualizationMode="Recycling">
+                                            <ComboBox.ItemsPanel>
+                                                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                            </ComboBox.ItemsPanel>
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Width="228" MinHeight="24" Background="Transparent"
+                                                            ToolTip="{Binding FullName}" MouseEnter="PreviewFont_MouseEnter">
+                                                        <TextBlock Text="{Binding DisplayName}" FontFamily="{Binding Face}"
+                                                                   FontSize="17" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <Button x:Name="ResetFont" Content="恢复默认" ToolTip="恢复当前模块的默认字体和大小" />
+                                    </WrapPanel>
+                                    <DockPanel x:Name="ValueSizing" Margin="0,4,0,0">
+                                        <TextBlock DockPanel.Dock="Left" Text="读数字号" Width="78" VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ElementName=ReadingSize, Path=Value}"
+                                                   TextAlignment="Right" Width="66" VerticalAlignment="Center" />
+                                        <Slider x:Name="ReadingSize" Minimum="9" Maximum="20" Value="13" IsSnapToTickEnabled="True"
+                                                AutomationProperties.Name="读数字号" local:TouchDragScrollViewer.TouchDragExcluded="True" />
+                                    </DockPanel>
+                                    <DockPanel x:Name="LabelSizing" Margin="0,4,0,0">
+                                        <TextBlock DockPanel.Dock="Left" Text="标签字号" Width="78" VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ElementName=CaptionSize, Path=Value}"
+                                                   TextAlignment="Right" Width="66" VerticalAlignment="Center" />
+                                        <Slider x:Name="CaptionSize" Minimum="9" Maximum="20" Value="13" IsSnapToTickEnabled="True"
+                                                AutomationProperties.Name="标签字号" local:TouchDragScrollViewer.TouchDragExcluded="True" />
+                                    </DockPanel>
+                                    <DockPanel x:Name="IconSizing" Margin="0,4,0,0">
+                                        <TextBlock DockPanel.Dock="Left" x:Name="IconSizeTitle" Text="图标大小" Width="78" VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ElementName=MarkSize, Path=Value, StringFormat='{}{0:0} DIP'}"
+                                                   TextAlignment="Right" Width="66" VerticalAlignment="Center" />
+                                        <Slider x:Name="MarkSize" Minimum="10" Maximum="28" Value="16" IsSnapToTickEnabled="True"
+                                                AutomationProperties.Name="图标大小" local:TouchDragScrollViewer.TouchDragExcluded="True" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="IconSizeHint" TextWrapping="Wrap" FontSize="12" Visibility="Collapsed"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </ui:SettingsCard>
+                            <ui:SettingsCard x:Name="CustomMarkCard" Header="自定义图标" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch"
+                                             Margin="0,0,0,4">
+                                <StackPanel Margin="0,6,0,0">
+                                    <WrapPanel>
+                                        <ComboBox x:Name="MarkDirection" Width="86" Margin="0,0,8,6" AutomationProperties.Name="网速方向">
+                                            <ComboBoxItem Content="上传" />
+                                            <ComboBoxItem Content="下载" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="MarkPresets" Width="124" Margin="0,0,8,6" AutomationProperties.Name="常用符号" />
+                                        <TextBox x:Name="MarkInput" Width="158" MaxLength="24" Margin="0,0,8,6"
+                                                 ui:ControlHelper.PlaceholderText="★ 或 U+2605" AutomationProperties.Name="输入图标" />
+                                        <Button x:Name="ApplyMark" Content="预览图标" Margin="0,0,6,6" />
+                                        <Button x:Name="ImportMark" Content="导入 SVG" Margin="0,0,6,6" />
+                                        <Button x:Name="ClearMark" Content="清除" Margin="0,0,0,6" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="MarkStatus" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </ui:SettingsCard>
+                        </StackPanel>
 
-                        <ui:SettingsCard Header="强调色" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch"
-                                         Margin="0,0,0,4">
-                            <local:AccentColorPicker x:Name="AccentPicker" Margin="0,8,0,0" />
-                        </ui:SettingsCard>
+                        <StackPanel Visibility="{Binding ElementName=GeneralSection, Path=IsChecked, Converter={StaticResource SectionVisibility}}">
+                            <ui:SettingsCard Header="紧凑模式"
+                                             Description="减小所有列的默认留白，保留手动设置的列宽。"
+                                             Margin="0,0,0,4">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.TextColumnOneNarrow_20_Regular}" />
+                                </ui:SettingsCard.HeaderIcon>
+                                <ui:ToggleSwitch x:Name="CompactSwitch" Toggled="CompactSwitch_Toggled" />
+                            </ui:SettingsCard>
 
-                        <ui:SettingsExpander Header="详细面板" Margin="0,0,0,4">
+                            <ui:SettingsCard Header="显示分割线"
+                                             Description="在任务栏和悬浮窗的各模块之间显示分割线。"
+                                             Margin="0,0,0,4">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.DividerTall_20_Regular}" />
+                                </ui:SettingsCard.HeaderIcon>
+                                <ui:ToggleSwitch x:Name="ShowSeparatorsSwitch" Toggled="ShowSeparatorsSwitch_Toggled" />
+                            </ui:SettingsCard>
+                        </StackPanel>
+                    </StackPanel>
+                    </local:TouchDragScrollViewer>
+                    </Grid>
+                    </TabItem>
+                    <TabItem Header="面板" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
+                    <local:TouchDragScrollViewer
+                                             VerticalScrollBarVisibility="Auto"
+                                             Style="{DynamicResource {x:Type ScrollViewer}}"
+                                             IsEnableSmoothManipulating="False" PanningMode="None"
+                                             local:ScrollCacheDuringTouch.Enabled="True">
+                    <local:TouchDragScrollViewer.Physics>
+                        <local:SnappyScrollPhysics />
+                    </local:TouchDragScrollViewer.Physics>
+                    <StackPanel Margin="0,8,10,30">
+                        <ui:SettingsExpander Header="详细面板" IsExpanded="True" Margin="0,0,0,4">
                             <ui:SettingsExpander.Items>
                                 <ui:SettingsCard Header="背景不透明度" Description="可固定一个详细面板，边看边调。">
                                     <StackPanel Orientation="Horizontal">
@@ -225,7 +465,57 @@
                                 </ui:SettingsCard>
                             </ui:SettingsExpander.Items>
                         </ui:SettingsExpander>
+                        <ui:SettingsCard Header="合并相同程序"
+                                         Description="在详情面板的进程列表中合并同一程序的进程。"
+                                         Margin="0,0,0,4">
+                            <ui:SettingsCard.HeaderIcon>
+                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Merge_20_Regular}" />
+                            </ui:SettingsCard.HeaderIcon>
+                            <ui:ToggleSwitch x:Name="MergeSwitch" Toggled="MergeSwitch_Toggled" />
+                        </ui:SettingsCard>
+                    </StackPanel>
+                    </local:TouchDragScrollViewer>
+                    </TabItem>
+                    <TabItem Header="主题" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
+                    <local:TouchDragScrollViewer
+                                             VerticalScrollBarVisibility="Auto"
+                                             Style="{DynamicResource {x:Type ScrollViewer}}"
+                                             IsEnableSmoothManipulating="False" PanningMode="None"
+                                             local:ScrollCacheDuringTouch.Enabled="True">
+                    <local:TouchDragScrollViewer.Physics>
+                        <local:SnappyScrollPhysics />
+                    </local:TouchDragScrollViewer.Physics>
+                    <StackPanel Margin="0,8,10,30">
+                        <ui:SettingsCard Header="主题"
+                                         Margin="0,0,0,4">
+                            <ui:SettingsCard.HeaderIcon>
+                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Color_20_Regular}" />
+                            </ui:SettingsCard.HeaderIcon>
+                            <ComboBox x:Name="ThemeCombo" MinWidth="140" SelectionChanged="ThemeCombo_SelectionChanged">
+                                <ComboBoxItem Content="跟随系统" />
+                                <ComboBoxItem Content="浅色" />
+                                <ComboBoxItem Content="深色" />
+                            </ComboBox>
+                        </ui:SettingsCard>
 
+                        <ui:SettingsCard Header="强调色" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch"
+                                         Margin="0,0,0,4">
+                            <local:AccentColorPicker x:Name="AccentPicker" Margin="0,8,0,0" />
+                        </ui:SettingsCard>
+
+                    </StackPanel>
+                    </local:TouchDragScrollViewer>
+                    </TabItem>
+                    <TabItem Header="位置与悬浮窗" Style="{DynamicResource DeskMonitorPivotTabItemStyle}">
+                    <local:TouchDragScrollViewer
+                                             VerticalScrollBarVisibility="Auto"
+                                             Style="{DynamicResource {x:Type ScrollViewer}}"
+                                             IsEnableSmoothManipulating="False" PanningMode="None"
+                                             local:ScrollCacheDuringTouch.Enabled="True">
+                    <local:TouchDragScrollViewer.Physics>
+                        <local:SnappyScrollPhysics />
+                    </local:TouchDragScrollViewer.Physics>
+                    <StackPanel Margin="0,8,10,30">
                         <!-- 靠左显示: the switch lives in the expander's content area; its only
                              sub-setting (靠左位置) is an item inside, enabled only while on.
                              On the classical (Win10) taskbar 靠左位置 does not exist, so the
@@ -268,46 +558,6 @@
                                 <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.WindowMultiple_20_Regular}" />
                             </ui:SettingsExpander.HeaderIcon>
                         </ui:SettingsExpander>
-
-                        <!-- 紧凑模式: tightens the item pitch of the taskbar overlay AND the floating
-                             widget — narrower cells (and a smaller row inset), a tighter vertical
-                             grid row and two-line block. The switch is live: the overlay re-lays
-                             out and resizes the moment it flips. Applies to both forms, so it is a
-                             plain card, never gated on 悬浮模式. -->
-                        <ui:SettingsCard Header="紧凑模式"
-                                         Description="收紧任务栏与悬浮窗中各项目之间的间距。"
-                                         Margin="0,0,0,4">
-                            <ui:SettingsCard.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.TextColumnOneNarrow_20_Regular}" />
-                            </ui:SettingsCard.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="CompactSwitch" Toggled="CompactSwitch_Toggled" />
-                        </ui:SettingsCard>
-
-                        <ui:SettingsCard Header="显示分割线"
-                                         Description="在任务栏窗口与悬浮窗的各采样项目之间显示分割线。"
-                                         Margin="0,0,0,4">
-                            <ui:SettingsCard.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.DividerTall_20_Regular}" />
-                            </ui:SettingsCard.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="ShowSeparatorsSwitch" Toggled="ShowSeparatorsSwitch_Toggled" />
-                        </ui:SettingsCard>
-
-                        <ui:SettingsCard Header="单项居中"
-                                         Description="在水平任务栏与悬浮窗中，将独占一格的单行指标或插件上下居中。"
-                                         Margin="0,0,0,4">
-                            <ui:ToggleSwitch x:Name="CenterSingleRowsSwitch" Toggled="CenterSingleRowsSwitch_Toggled" />
-                        </ui:SettingsCard>
-
-                        <ui:SettingsExpander x:Name="ItemOrderExpander" Header="项目顺序"
-                                             IsExpanded="True"
-                                             Description="拖动下方项目，调整任务栏窗口与悬浮窗的显示顺序；关闭采样的项目也会保留。"
-                                             Margin="0,0,0,4">
-                            <ui:SettingsExpander.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.ReOrder_20_Regular}" />
-                            </ui:SettingsExpander.HeaderIcon>
-                            <Button Content="恢复默认" Click="ResetItemOrder_Click" />
-                        </ui:SettingsExpander>
-
                         <!-- 悬浮模式: the overlay leaves the taskbar entirely and lives on the
                              desktop as a draggable acrylic widget (the detail popup's material).
                              Its five sub-settings (置顶显示 / 允许越界 / 贴边隐藏 / 全屏时隐藏 / 透明度) are items
@@ -368,13 +618,12 @@
                                 </ui:SettingsCard>
                             </ui:SettingsExpander.Items>
                         </ui:SettingsExpander>
-
                     </StackPanel>
-                </local:TouchDragScrollViewer>
-
-                <local:TouchDragScrollViewer x:Name="SamplingPage"
-                                             Visibility="Collapsed"
-                                             VerticalScrollBarVisibility="Auto"
+                    </local:TouchDragScrollViewer>
+                    </TabItem>
+                </TabControl>
+                <local:TouchDragScrollViewer x:Name="ModulesPage" Visibility="Collapsed"
+                                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                              Style="{DynamicResource {x:Type ScrollViewer}}"
                                              IsEnableSmoothManipulating="False" PanningMode="None"
                                              local:ScrollCacheDuringTouch.Enabled="True">
@@ -382,52 +631,26 @@
                         <local:SnappyScrollPhysics />
                     </local:TouchDragScrollViewer.Physics>
                     <StackPanel Margin="44,0,44,32">
+                        <TextBlock Style="{StaticResource PageTitleStyle}" Text="模块" />
 
-                        <TextBlock Style="{StaticResource PageTitleStyle}" Text="采样项目" />
-
-                        <!-- One card per metric; the toggle enables/disables that metric's
-                             sampling entirely (off = the metric is hidden from the taskbar
-                             overlay, the later metrics shift forward to fill its slot).
-                             Tag = the overlay hit slot (0-4), read by the shared
-                             MetricSwitch_Toggled handler. Metrics with sub-settings
-                             (磁盘/GPU/网络) are SettingsExpander; CPU/内存 have none, so a
-                             plain card. -->
-
-                        <!-- Section-wide option for the five detail views' process lists — first
-                             in the section (not a per-metric switch, so a plain card). -->
-                        <ui:SettingsCard Header="合并相同程序"
-                                         Description="在进程列表中合并相同程序所创建的进程。"
-                                         Margin="0,0,0,4">
-                            <ui:SettingsCard.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Merge_20_Regular}" />
-                            </ui:SettingsCard.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="MergeSwitch" Toggled="MergeSwitch_Toggled" />
+                        <ui:SettingsCard x:Name="CpuGroup" Header="CPU" Margin="0,0,0,4">
+                            <ui:ToggleSwitch x:Name="CpuSwitch" Tag="0" Toggled="MetricSwitch_Toggled"
+                                             OnContent="已启用" OffContent="已停用" />
                         </ui:SettingsCard>
 
-                        <ui:SettingsCard Header="CPU" Margin="0,0,0,4">
-                            <ui:SettingsCard.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.DeveloperBoard_20_Regular}" />
-                            </ui:SettingsCard.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="CpuSwitch" Tag="0" Toggled="MetricSwitch_Toggled" />
+                        <ui:SettingsCard x:Name="RamGroup" Header="内存" Margin="0,0,0,4">
+                            <ui:ToggleSwitch x:Name="RamSwitch" Tag="1" Toggled="MetricSwitch_Toggled"
+                                             OnContent="已启用" OffContent="已停用" />
                         </ui:SettingsCard>
 
-                        <ui:SettingsCard Header="内存" Margin="0,0,0,4">
-                            <ui:SettingsCard.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Memory_16_Regular}" />
-                            </ui:SettingsCard.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="RamSwitch" Tag="1" Toggled="MetricSwitch_Toggled" />
-                        </ui:SettingsCard>
-
-                        <ui:SettingsExpander Header="磁盘" IsExpanded="True" Margin="0,0,0,4">
-                            <ui:SettingsExpander.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.HardDrive_20_Regular}" />
-                            </ui:SettingsExpander.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="DiskSwitch" Tag="2" Toggled="MetricSwitch_Toggled" />
+                        <ui:SettingsExpander x:Name="DiskGroup" Header="磁盘" Margin="0,0,0,4">
+                            <ui:ToggleSwitch x:Name="DiskSwitch" Tag="2" Toggled="MetricSwitch_Toggled"
+                                             OnContent="已启用" OffContent="已停用" />
                             <ui:SettingsExpander.Items>
                                 <!-- 显示方式: what the headline (overlay slot + detail chart) shows.
                                      特定磁盘 enables the disk picker below it (same pattern as
                                      靠左显示 → 靠左位置). -->
-                                <ui:SettingsCard Header="显示方式">
+                                <ui:SettingsCard Header="使用率计算方式">
                                     <ComboBox x:Name="DiskDisplayCombo" MinWidth="140" SelectionChanged="DiskDisplayCombo_SelectionChanged">
                                         <ComboBoxItem Content="所有磁盘平均（默认）" />
                                         <ComboBoxItem Content="最高利用率" />
@@ -440,15 +663,13 @@
                             </ui:SettingsExpander.Items>
                         </ui:SettingsExpander>
 
-                        <ui:SettingsExpander Header="GPU" IsExpanded="True" Margin="0,0,0,4">
-                            <ui:SettingsExpander.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Video_20_Regular}" />
-                            </ui:SettingsExpander.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="GpuSwitch" Tag="3" Toggled="MetricSwitch_Toggled" />
+                        <ui:SettingsExpander x:Name="GpuGroup" Header="GPU" Margin="0,0,0,4">
+                            <ui:ToggleSwitch x:Name="GpuSwitch" Tag="3" Toggled="MetricSwitch_Toggled"
+                                             OnContent="已启用" OffContent="已停用" />
                             <ui:SettingsExpander.Items>
                                 <!-- Same 显示方式 pair as 磁盘's, but the GPU default is 最高利用率
                                      (Task Manager's sidebar rule). -->
-                                <ui:SettingsCard Header="显示方式">
+                                <ui:SettingsCard Header="使用率计算方式">
                                     <ComboBox x:Name="GpuDisplayCombo" MinWidth="140" SelectionChanged="GpuDisplayCombo_SelectionChanged">
                                         <ComboBoxItem Content="所有 GPU 平均" />
                                         <ComboBoxItem Content="最高利用率（默认）" />
@@ -458,36 +679,12 @@
                                 <ui:SettingsCard x:Name="GpuPickCard" Header="特定 GPU">
                                     <ComboBox x:Name="GpuPickCombo" MinWidth="220" SelectionChanged="GpuPickCombo_SelectionChanged" />
                                 </ui:SettingsCard>
-                                <!-- 任务栏显示: what the taskbar GPU slot shows — the utilization
-                                     row (the default), the temperature row (replaces it), or BOTH
-                                     as two stacked rows ("GPU 42%" over "GPU 65°C"). The two cards
-                                     below only matter while a temperature shows, so they are
-                                     enabled-gated on this combo (the DiskPickCombo pattern). -->
-                                <ui:SettingsCard Header="任务栏显示">
-                                    <ComboBox x:Name="GpuContentCombo" MinWidth="150" SelectionChanged="GpuContentCombo_SelectionChanged">
-                                        <ComboBoxItem Content="使用率（默认）" />
-                                        <ComboBoxItem Content="温度" />
-                                        <ComboBoxItem Content="使用率 + 温度" />
-                                    </ComboBox>
-                                </ui:SettingsCard>
-                                <ui:SettingsCard x:Name="GpuTempPickCard" Header="温度来源">
-                                    <ComboBox x:Name="GpuTempPickCombo" MinWidth="220" SelectionChanged="GpuTempPickCombo_SelectionChanged" />
-                                </ui:SettingsCard>
-                                <ui:SettingsCard x:Name="GpuTempUnitCard" Header="温度单位"
-                                                 Description="同时作用于任务栏与 GPU 详情弹窗。">
-                                    <ComboBox x:Name="GpuTempUnitCombo" MinWidth="140" SelectionChanged="GpuTempUnitCombo_SelectionChanged">
-                                        <ComboBoxItem Content="摄氏度（默认）" />
-                                        <ComboBoxItem Content="华氏度" />
-                                    </ComboBox>
-                                </ui:SettingsCard>
                             </ui:SettingsExpander.Items>
                         </ui:SettingsExpander>
 
-                        <ui:SettingsExpander Header="网络" IsExpanded="True" Margin="0,0,0,4">
-                            <ui:SettingsExpander.HeaderIcon>
-                                <ui:FontIcon Icon="{x:Static ui:FluentSystemIcons.Globe_20_Regular}" />
-                            </ui:SettingsExpander.HeaderIcon>
-                            <ui:ToggleSwitch x:Name="NetSwitch" Tag="4" Toggled="MetricSwitch_Toggled" />
+                        <ui:SettingsExpander x:Name="NetGroup" Header="网络" Margin="0,0,0,4">
+                            <ui:ToggleSwitch x:Name="NetSwitch" Tag="4" Toggled="MetricSwitch_Toggled"
+                                             OnContent="已启用" OffContent="已停用" />
                             <ui:SettingsExpander.Items>
                                 <!-- 适配器 pick: 自动 (the sampler's max-traffic rule) or one specific
                                      adapter (incl. virtual ones — an explicit pick is how the user
@@ -540,17 +737,9 @@
                             </ui:SettingsExpander.Items>
                         </ui:SettingsExpander>
 
+                        <Decorator x:Name="PluginManagerHost" />
                     </StackPanel>
                 </local:TouchDragScrollViewer>
-
-                <Grid x:Name="PluginsPage" Visibility="Collapsed" Margin="28,0,28,20">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <TextBlock Style="{StaticResource PageTitleStyle}" Text="插件" />
-                    <Decorator x:Name="PluginManagerHost" Grid.Row="1" />
-                </Grid>
 
                 <!-- 关于 page root is a GRID, not the scroller: the two decorations below are
                      page-FIXED, OUTSIDE the scroll viewport (a decoration inside the

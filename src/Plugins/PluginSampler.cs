@@ -31,7 +31,7 @@ namespace deskmonitor
             Slot = slot;
             _hiddenRows = new HashSet<string>(preference?.HiddenRows ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             RowOrder = preference?.RowOrder?.ToArray() ?? Array.Empty<string>();
-            if (plugin.Manifest.Id == PeripheralBatteryOptions.PluginId)
+            if (plugin.Manifest.BatteryPanel)
                 Battery = preference?.Battery?.Copy() ?? new PeripheralBatteryOptions();
             RefreshVersion = refreshVersion;
         }
@@ -54,6 +54,7 @@ namespace deskmonitor
         {
             Label = SingleLine(reading.Label, 120);
             Id = SingleLine(reading.Id, 240);
+            ValidItemId = Id.Length > 0 && Id == reading.Id;
             Value = SingleLine(reading.Value, 120);
             TaskbarValue = SingleLine(reading.Value, 5);
             Detail = SingleLine(reading.Detail, 240);
@@ -73,6 +74,7 @@ namespace deskmonitor
         }
         public string Label { get; private set; }
         public string Id { get; }
+        internal bool ValidItemId { get; }
         public string Value { get; private set; }
         public string TaskbarValue { get; }
         public string Detail { get; private set; }
@@ -148,6 +150,11 @@ namespace deskmonitor
             }).Select(row => row.WithAlias(activation.Battery.Device(row.Id)?.Alias)).ToArray());
             BatteryReport = batteryReport;
             TaskbarRows = Array.AsReadOnly(Rows.Where(IsShown).ToArray());
+            if (activation.Plugin.Manifest.MultiDisplayItems && TaskbarRows.Count > 0)
+            {
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                HasItems = Rows.All(row => !row.OnTaskbar || (row.ValidItemId && ids.Add(row.Id)));
+            }
             for (int i = 0; i < OverlayRows; i++)
                 if (TaskbarRows[i].IconOnly && i != OverflowRow) IconOnlyRows |= 1 << i;
             if (activation.Battery?.TaskbarStyle == BatteryTaskbarStyle.SegmentedRing
@@ -178,8 +185,9 @@ namespace deskmonitor
         public IReadOnlyList<PluginRow> TaskbarRows { get; }
         public int OverlayRows => Math.Min(TaskbarRows.Count, PluginSnapshot.MaxRowsPerPlugin);
         public int OverflowRow => TaskbarRows.Count > OverlayRows ? OverlayRows - 1 : -1;
-        public string OverlayDeviceId(int row) => BatteryOptions != null && row >= 0 && row < OverlayRows
-            && row != OverflowRow && TaskbarRows[row].Id.Length > 0 ? TaskbarRows[row].Id : null;
+        public bool HasItems { get; }
+        public string OverlayItemId(int row) => HasItems && row >= 0 && row < OverlayRows
+            && row != OverflowRow ? TaskbarRows[row].Id : null;
         public int BatteryRingRows { get; }
         public int IconOnlyRows { get; }
         public bool UsesBatteryRing(int row) => (BatteryRingRows & (1 << row)) != 0;
@@ -253,6 +261,7 @@ namespace deskmonitor
             HasAnimatedIcon = sections.Any(section => section.HasAnimatedIcon);
             HasTransfer = sections.Any(section => section.IsTransferring);
         }
+        public PluginSection FindPlugin(string id) => Sections.FirstOrDefault(section => section.Id == id);
         public IReadOnlyList<PluginSection> Sections { get; }
         public int OverlayRows { get; }
         public bool HasAnimatedIcon { get; }
@@ -266,6 +275,9 @@ namespace deskmonitor
             {
                 var previous = other.SectionFor(section.Slot);
                 return section.OverlayRows == (previous?.OverlayRows ?? 0)
+                    && section.HasItems == (previous?.HasItems ?? false)
+                    && (!section.HasItems || Enumerable.Range(0, section.OverlayRows).All(i =>
+                        string.Equals(section.OverlayItemId(i), previous?.OverlayItemId(i), StringComparison.OrdinalIgnoreCase)))
                     && section.BatteryRingRows == (previous?.BatteryRingRows ?? 0)
                     && section.IconOnlyRows == (previous?.IconOnlyRows ?? 0);
             });
@@ -274,8 +286,10 @@ namespace deskmonitor
     internal sealed class PluginSampler
     {
         private static readonly SemaphoreSlim Workers = new SemaphoreSlim(3);
-        private static readonly PeripheralBatteryMonitor BatteryMonitor = new PeripheralBatteryMonitor();
-        internal static void RequestBatteryHistoryClear(string id) => BatteryMonitor.RequestClear(id);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PeripheralBatteryMonitor> Monitors = new();
+        private static PeripheralBatteryMonitor BatteryMonitor(string pluginId) =>
+            Monitors.GetOrAdd(pluginId, id => new PeripheralBatteryMonitor(id));
+        internal static void RequestBatteryHistoryClear(string pluginId, string id) => BatteryMonitor(pluginId).RequestClear(id);
         private PluginActivation[] _configuration;
         private readonly List<Poll> _polls = new List<Poll>();
         private PluginSnapshot _snapshot = PluginSnapshot.Empty;
@@ -380,7 +394,7 @@ namespace deskmonitor
                 cancellation.ThrowIfCancellationRequested();
                 // A slow probe may finish after the user changes history or alert preferences.
                 var current = poll.Activation;
-                var battery = current.Battery == null ? null : BatteryMonitor.Observe(rows, current, cancellation);
+                var battery = current.Battery == null ? null : BatteryMonitor(current.Plugin.Manifest.Id).Observe(rows, current, cancellation);
                 return new PluginSection(current, PluginRow.SingleLine(report.Message, 240), Array.AsReadOnly(rows), battery);
             }
             catch (PluginProbe.Failure ex)
@@ -401,7 +415,7 @@ namespace deskmonitor
         private static PluginSection FailureSection(PluginActivation activation, string status, CancellationToken cancellation)
         {
             if (cancellation.IsCancellationRequested) return new PluginSection(activation, "");
-            var battery = activation.Battery == null ? null : BatteryMonitor.Observe(Array.Empty<PluginRow>(), activation, cancellation);
+            var battery = activation.Battery == null ? null : BatteryMonitor(activation.Plugin.Manifest.Id).Observe(Array.Empty<PluginRow>(), activation, cancellation);
             return new PluginSection(activation, status, batteryReport: battery);
         }
 

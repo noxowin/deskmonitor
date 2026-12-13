@@ -14,7 +14,9 @@ namespace deskmonitor
             var section = state.Snapshot.Plugins.SectionFor(state.Hovered.Slot);
             if (section == null || !section.Plugin.Manifest.LiveStatus) return null;
             for (int i = 0; i < section.OverlayRows; i++)
-                if (section.UsesIconOnly(i)) return section.TaskbarRows[i];
+                if (section.UsesIconOnly(i) && !state.Hovered.IsOverflow &&
+                    (!section.HasItems || StringComparer.OrdinalIgnoreCase.Equals(state.Hovered.ItemId, section.OverlayItemId(i))))
+                    return section.TaskbarRows[i];
             return null;
         }
 

@@ -167,7 +167,7 @@ namespace deskmonitor
         private MetricDisplayMode _lastMode = MetricDisplayMode.Average;
         private int _lastSpecificIndex = -1;
 
-        /// <param name="mode">Headline source (设置 → 采样项目 → 磁盘 → 显示方式): the mean
+        /// <param name="mode">Headline source (设置 → 模块 → 磁盘 → 使用率计算方式): the mean
         /// or max of per-disk utilization, or one specific disk's.</param>
         /// <param name="specificIndex">The PhysicalDrive index for
         /// <see cref="MetricDisplayMode.Specific"/>; ignored otherwise. A specific disk that

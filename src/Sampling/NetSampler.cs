@@ -7,7 +7,7 @@ namespace deskmonitor
 {
     /// <summary>
     /// Samples live network throughput for one adapter — auto-selected (the default) or
-    /// pinned by the 设置 → 采样项目 → 网络 → 适配器 pick.
+    /// pinned by the 设置 → 模块 → 网络 → 适配器 pick.
     /// Ported from TrafficMonitor's adapter selection + per-second octet-delta logic:
     ///   - <see cref="SelectAdapter"/> picks the Up adapter with the largest cumulative
     ///     BytesReceived+BytesSent (the one that's carried the most traffic since boot),
@@ -47,7 +47,7 @@ namespace deskmonitor
 
         private string _selectedId;        // NetworkInterface.Id (GUID) — stable locator
         private string _selectedName;      // Description, for display
-        // 设置 → 采样项目 → 网络 → 适配器: the pinned NetworkInterface.Id, null = 自动.
+        // 设置 → 模块 → 网络 → 适配器: the pinned NetworkInterface.Id, null = 自动.
         // Handed in per tick by SystemSampler (the volatile settings push); a change
         // forces a reselection.
         private string _preferredId;

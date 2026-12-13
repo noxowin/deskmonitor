@@ -38,10 +38,16 @@ namespace deskmonitor
         private bool _snapToStart;
         private bool _compactLayout;
         private bool _showSeparators = true;
-        private bool _centerSingleRows = true;
         private int[] _itemOrder = TaskbarWindow.NormalizeItemOrder(null);
         private int _sampleIntervalMs = 1000;
         private int _samplingMask = SystemSampler.DefaultMask;
+        internal MetricDisplay Display { get; private set; } = MetricDisplay.Default;
+        private ModuleLayout _modules = ModuleLayout.Default;
+        internal void SetModules(ModuleLayout modules)
+        {
+            _modules = modules;
+            foreach (var window in _windows) window.SetModules(modules);
+        }
         private readonly HashSet<OverlayDetailTarget> _clickDisabledTargets = new HashSet<OverlayDetailTarget>();
         private GpuTaskbarContent _gpuContent = GpuTaskbarContent.Usage;
         private bool _gpuTempFahrenheit;
@@ -242,12 +248,6 @@ namespace deskmonitor
             foreach (var window in _windows) window.SetShowSeparators(on);
         }
 
-        public void SetCenterSingleRows(bool on)
-        {
-            _centerSingleRows = on;
-            foreach (var window in _windows) window.SetCenterSingleRows(on);
-        }
-
         public void SetItemOrder(IEnumerable<int> order)
         {
             _itemOrder = TaskbarWindow.NormalizeItemOrder(order);
@@ -259,6 +259,12 @@ namespace deskmonitor
             _sampleIntervalMs = ms;
             _sampling.SetSampleInterval(ms);
             foreach (var window in _windows) window.SetSampleInterval(ms);
+        }
+
+        internal void SetMetricDisplay(MetricDisplay display)
+        {
+            Display = display;
+            foreach (var window in _windows) window.SetMetricDisplay(display);
         }
 
         public void SetMetricSamplingMask(int mask)
@@ -496,10 +502,11 @@ namespace deskmonitor
             window.SetPlacement(_onLeft, _snapToStart);
             window.SetCompactLayout(_compactLayout);
             window.SetShowSeparators(_showSeparators);
-            window.SetCenterSingleRows(_centerSingleRows);
             window.SetItemOrder(_itemOrder);
             window.SetSampleInterval(_sampleIntervalMs);
             window.SetOverlayMetricSamplingMask(_samplingMask);
+            window.SetMetricDisplay(Display);
+            window.SetModules(_modules);
             window.SetOverlayGpuTempDisplay(_gpuContent, _gpuTempFahrenheit);
             foreach (var target in _clickDisabledTargets)
                 window.SetDetailClickEnabled(target, false);
@@ -603,6 +610,13 @@ namespace deskmonitor
             if (!_stopping) Reconcile();
         }
 
+        private PreviewRequest _preview;
+        internal void SetPreview(PreviewRequest preview)
+        {
+            _preview = preview;
+            DefaultWindow?.SetPreview(preview);
+        }
+
         private void RefreshWindows()
         {
             lock (_sync)
@@ -612,7 +626,13 @@ namespace deskmonitor
                 {
                     if (entry.Desired) list.Add(entry.Window);
                 }
+                var old = DefaultWindow;
                 _windows = list.ToArray();
+                if (old != DefaultWindow)
+                {
+                    old?.SetPreview(null);
+                    DefaultWindow?.SetPreview(_preview);
+                }
             }
         }
 

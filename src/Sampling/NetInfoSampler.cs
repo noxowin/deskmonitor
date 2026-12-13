@@ -45,7 +45,7 @@ namespace deskmonitor
     /// refreshed every <see cref="PublicIpRefreshMinutes"/> min, retried after
     /// <see cref="PublicIpRetrySeconds"/> s on failure, and re-fetched immediately when the
     /// selected adapter changes; the lookup AND the public ICMP latency probe can be
-    /// switched off entirely in 设置 → 采样项目 → 网络 → 公网 IP — <see cref="PublicIpLookupEnabled"/>).
+    /// switched off entirely in 设置 → 模块 → 网络 → 公网 IP — <see cref="PublicIpLookupEnabled"/>).
     ///
     /// None of this may run on the taskbar STA thread: each ICMP ping can block up to
     /// <see cref="PingTimeoutMs"/>, the HTTP lookup up to <see cref="HttpTimeoutMs"/> per
@@ -95,7 +95,7 @@ namespace deskmonitor
         private readonly AutoResetEvent _pollWake = new AutoResetEvent(false);
         private readonly Thread _pollThread;
         private volatile bool _stopping;
-        // 设置 → 采样项目 → 网络 → 公网 IP switch (default on) — written by SystemSampler's
+        // 设置 → 模块 → 网络 → 公网 IP switch (default on) — written by SystemSampler's
         // per-tick hand-off, read by the poll thread. Off = NOTHING goes to the public
         // internet: neither the what-is-my-ip HTTP lookups nor the 公网延迟 ICMP probe
         // (the gateway ping is LAN-only and unaffected).
@@ -143,7 +143,7 @@ namespace deskmonitor
             set => _adapter = value;
         }
 
-        /// <summary>Whether the public-internet probes run (设置 → 采样项目 → 网络 → 公网 IP;
+        /// <summary>Whether the public-internet probes run (设置 → 模块 → 网络 → 公网 IP;
         /// default on): the what-is-my-ip HTTP lookups AND the 公网延迟 ICMP ping. One
         /// volatile write — cheap enough for the per-second hand-off.</summary>
         public bool PublicIpLookupEnabled
@@ -210,7 +210,7 @@ namespace deskmonitor
             FillConnection(nic, info);
             IPAddress gateway = FillAddresses(nic, info, out bool hasGlobalV6);
 
-            // 公网 IP lookup switched off (设置 → 采样项目 → 网络): never touch the HTTP
+            // 公网 IP lookup switched off (设置 → 模块 → 网络): never touch the HTTP
             // endpoints (the 公网延迟 probe below is gated on the same flag), and drop any
             // cached address so both publications below render
             // "—"/collapse at once; the next-try timestamp resets so a re-enable

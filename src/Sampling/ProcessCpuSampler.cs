@@ -29,7 +29,7 @@ namespace deskmonitor
         public string GpuEngineName { get; set; }      // GPU detail list: dominant engine ("3D", "Copy", …), Task Manager's 引擎 column minus the "GPU N" prefix
         public string ExePath { get; set; }
         public ImageSource Icon { get; set; }
-        // >1 when the row merges several same-path processes (设置 → 采样项目 → 合并相同程序 —
+        // >1 when the row merges several same-path processes (设置 → 外观 → 面板 → 合并相同程序 —
         // ProcessListMerger sums the members' values into this row). Shown by the row tag
         // chip as "×N" (TagText); 1 = an ordinary single row.
         public int Count { get; set; } = 1;
@@ -114,7 +114,7 @@ namespace deskmonitor
         // A null value is cached too (protected process we can't open) so we don't retry it.
         private readonly Dictionary<int, string> _exeByPid = new Dictionary<int, string>();
 
-        // mergeByPath (设置 → 采样项目 → 合并相同程序): build the FULL lists (no early TopN
+        // mergeByPath (设置 → 外观 → 面板 → 合并相同程序): build the FULL lists (no early TopN
         // break) and merge same-exe-path rows before the cut — merging after would
         // under-count groups whose members rank below it. Off = the exact old behavior.
         public ProcessSample Sample(bool mergeByPath)

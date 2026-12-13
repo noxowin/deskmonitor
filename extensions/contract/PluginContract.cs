@@ -29,6 +29,8 @@ namespace MonitorPlugin
         [DataMember(Name = "liveStatus", EmitDefaultValue = false)] public bool LiveStatus { get; set; }
         [DataMember(Name = "devicePanel", EmitDefaultValue = false)] public bool DevicePanel { get; set; }
         [DataMember(Name = "panelSettings", EmitDefaultValue = false)] public bool PanelSettings { get; set; }
+        [DataMember(Name = "multiDisplayItems", EmitDefaultValue = false)] public bool MultiDisplayItems { get; set; }
+        [DataMember(Name = "batteryPanel", EmitDefaultValue = false)] public bool BatteryPanel { get; set; }
     }
 
     [DataContract]

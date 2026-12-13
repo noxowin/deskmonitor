@@ -58,7 +58,6 @@ namespace deskmonitor
         // empty groups shrink away. A two-row item that would start on a horizontal cell's
         // bottom row moves to the next cell, leaving an intentional alignment hole.
         // ComputeLayout derives drawing, hit-testing and popup anchors from the same geometry.
-        private const float ITEM_GAP = 0f;                 // groups sit flush against each other
         private static readonly float[] GroupWidths = { 70f, 70f, 70f, 84f }; // stacked cell ×3, 网络 (DIPs at 96 DPI)
         internal const int FirstPluginSlot = 5;
         private const int MaxVerticalColumns = 4;
@@ -173,7 +172,7 @@ namespace deskmonitor
         // until settings, taskbar dimensions, or the plugin row geometry changes.
         [ThreadStatic] private static OverlayLayout _cachedLayout;
 
-        private sealed class OverlayLayout
+        private sealed partial class OverlayLayout
         {
             public bool Vertical;
             public bool TwoLine;
@@ -212,34 +211,35 @@ namespace deskmonitor
             }
 
             public float GroupLeft(int g) => GroupLefts[g];
-            public float GroupW(int g)
+            public bool UsesBatteryRing(int pos)
             {
-                int pos = g * 2;
-                if (UsesCompactIcon(pos) && (SlotAt(pos + 1) < 0 || UsesCompactIcon(pos + 1)))
-                    return BatteryRingPitch(Compact);
-                return TaskbarWindow.GroupW(NetPos >= 0 && NetPos / 2 == g ? 3 : 0, Compact);
+                int slot = SlotAt(pos);
+                if (slot < FirstPluginSlot) return false;
+                var section = PluginGeometry.SectionFor(slot);
+                if (section?.BatteryOptions == null || PluginRows[pos] == section.OverflowRow) return false;
+                string mode = StyleAt(pos).PluginStyle;
+                return mode == null ? section.UsesBatteryRing(PluginRows[pos]) :
+                    (mode == "ColorRing" || mode == "SegmentedRing") && section.TaskbarRows[PluginRows[pos]].BatteryPercent.HasValue;
             }
-            public bool UsesBatteryRing(int pos) => pos >= 0 && pos < Count
-                && PluginGeometry.SectionFor(Slots[pos])?.UsesBatteryRing(PluginRows[pos]) == true;
-            public bool UsesCompactIcon(int pos) => UsesBatteryRing(pos) || (pos >= 0 && pos < Count
-                && PluginGeometry.SectionFor(Slots[pos])?.UsesIconOnly(PluginRows[pos]) == true);
-            public bool IsCenteredSingleRow(int pos) => CenterSingleRows && (pos & 1) == 0
+            public bool UsesCompactIcon(int pos) => UsesBatteryRing(pos) || UsesIconOnly(pos);
+            public bool IsCenteredSingleRow(int pos) => (CenterSingleRows || Forced?.Contains(pos) == true) && (pos & 1) == 0
                 && SlotAt(pos) >= 0 && SlotAt(pos + 1) < 0;
-            public bool SlotVisible(int slot) => IsSlotEnabled(SlotMask, slot);
+            public bool SlotVisible(int slot) => IsSlotEnabled(SlotMask, slot)
+                && (slot < FirstPluginSlot || Modules.For(slot).PluginStyle != "Hidden");
             public int SlotAt(int pos) => pos >= 0 && pos < Count ? Slots[pos] : -1;
             public int PositionOf(int slot) => Array.IndexOf(Slots, slot, 0, Count);
             public OverlayDetailTarget DetailAt(int pos)
             {
                 int slot = SlotAt(pos);
                 var section = slot >= FirstPluginSlot ? PluginGeometry.SectionFor(slot) : null;
-                if (section?.BatteryOptions == null) return new OverlayDetailTarget(slot);
+                if (section?.HasItems != true) return new OverlayDetailTarget(slot);
                 int row = PluginRows[pos];
-                return new OverlayDetailTarget(slot, section.OverlayDeviceId(row), row == section.OverflowRow);
+                return new OverlayDetailTarget(slot, section.OverlayItemId(row), row == section.OverflowRow);
             }
 
             public int PositionOf(OverlayDetailTarget target)
             {
-                if (target.DeviceId == null && !target.IsOverflow) return PositionOf(target.Slot);
+                if (target.ItemId == null && !target.IsOverflow) return PositionOf(target.Slot);
                 for (int pos = 0; pos < Count; pos++)
                     if (SlotAt(pos) == target.Slot && DetailAt(pos).Equals(target)) return pos;
                 return -1;
@@ -323,7 +323,7 @@ namespace deskmonitor
             return true;
         }
 
-        // Derive all geometry from the sampling mask (bit per slot, SystemSampler.Mask*),
+        // Derive all geometry from the visible mask (sampled AND shown, SystemSampler.Mask*),
         // the GPU 任务栏显示 content (slot 3 packs one or two rows) and 紧凑模式 (the item
         // pitch — cell widths, row heights, insets). HORIZONTAL: each group supplies its own
         // width, with a tighter pitch for groups containing only rings. VERTICAL: the available THICKNESS decides the
@@ -331,84 +331,68 @@ namespace deskmonitor
         // dependent — ComputeTargetSize is the one caller that has to solve that circularity
         // (band clamp first, layout second); pass 0 for "not measured yet" → natural width.
         private OverlayLayout GetLayout(bool vertical, float availableWidthDip)
-            => ComputeLayout(_samplingEnabledMask, _gpuTaskbarContent, vertical, availableWidthDip,
-                _compactLayout, _itemOrder, _pluginGeometry, _centerSingleRows);
+            => ComputeModuleLayout(VisibleMetricMask, _gpuTaskbarContent, vertical, availableWidthDip,
+                _compactLayout, _itemOrder, _pluginGeometry, true, _modules, _bandHeightDip);
 
         private static OverlayLayout ComputeLayout(int mask, GpuTaskbarContent gpuContent, bool vertical,
             float availableWidthDip, bool compact, int[] itemOrder, PluginSnapshot pluginGeometry, bool centerSingleRows)
+            => ComputeModuleLayout(mask, gpuContent, vertical, availableWidthDip, compact, itemOrder,
+                pluginGeometry, centerSingleRows, ModuleLayout.Default, 48f);
+
+        private static OverlayLayout ComputeModuleLayout(int mask, GpuTaskbarContent gpuContent, bool vertical,
+            float availableWidthDip, bool compact, int[] itemOrder, PluginSnapshot pluginGeometry, bool centerSingleRows,
+            ModuleLayout modules, float bandHeightDip)
         {
             itemOrder = itemOrder ?? StandardItemOrder;
             centerSingleRows = !vertical && centerSingleRows;
             var cached = _cachedLayout;
             if (cached != null && cached.SlotMask == mask && cached.GpuContent == gpuContent
-                && cached.Vertical == vertical && cached.AvailableWidth == availableWidthDip
+                && cached.Vertical == vertical && cached.AvailableWidth == availableWidthDip && cached.BandHeight == bandHeightDip
                 && cached.Compact == compact && cached.CenterSingleRows == centerSingleRows
-                && cached.ItemOrder == itemOrder && cached.PluginGeometry == pluginGeometry)
+                && cached.ItemOrder == itemOrder && cached.PluginGeometry == pluginGeometry && cached.Modules == modules)
                 return cached;
 
-            var layout = new OverlayLayout(MaxBuiltinPositions + pluginGeometry.OverlayRows)
+            // A lone half-row keeps its position even before a full-height module.
+            var layout = new OverlayLayout((MaxBuiltinPositions + pluginGeometry.OverlayRows) * (vertical ? 1 : 2))
             {
+                Modules = modules,
+                BandHeight = bandHeightDip,
                 SlotMask = mask, GpuContent = gpuContent, Vertical = vertical, AvailableWidth = availableWidthDip,
                 Compact = compact, ItemOrder = itemOrder, PluginGeometry = pluginGeometry, CenterSingleRows = centerSingleRows,
             };
-            int hole = -1;
+            if (vertical) PackVertical(layout, itemOrder, gpuContent);
+            else layout.PackModules();
+            layout.BindItems();
+            layout.NetPos = layout.PositionOf(4);
+            int gpu = layout.PositionOf(3);
+            if (gpuContent != GpuTaskbarContent.Usage && gpu >= 0)
+                layout.TempPos = gpu + (gpuContent == GpuTaskbarContent.Both && !layout.Inline(3) ? 1 : 0);
+            if (vertical) ComputeVerticalLayout(layout, availableWidthDip);
+            else layout.MeasureGroups();
+            _cachedLayout = layout;
+            return layout;
+        }
+
+        private static void PackVertical(OverlayLayout layout, int[] itemOrder, GpuTaskbarContent gpuContent)
+        {
             foreach (int slot in itemOrder)
             {
                 if (!layout.SlotVisible(slot)) continue;
                 if (slot == 4 || (slot == 3 && gpuContent == GpuTaskbarContent.Both))
                 {
                     // Network and the combined GPU reading always take a whole cell.
-                    if (!vertical && (layout.Count & 1) == 1) hole = layout.Count++;
                     layout.Slots[layout.Count++] = slot;
                     layout.Slots[layout.Count++] = slot;
                     continue;
                 }
-                int rows = slot >= FirstPluginSlot ? pluginGeometry.RowCount(slot) : 1;
+                int rows = layout.Readings(slot);
                 for (int i = 0; i < rows; i++)
                 {
-                    // Fill the reserved row before appending a new one. This keeps the net
-                    // and GPU blocks intact while closing interior gaps after any metric is hidden.
-                    int pos = hole >= 0 ? hole : layout.Count++;
-                    hole = -1;
+                    int pos = layout.Count++;
                     layout.Slots[pos] = slot;
                     layout.PluginRows[pos] = i;
                 }
             }
-            if (hole >= 0)
-            {
-                // No later one-row item filled the gap. Shift the intact blocks forward
-                // and move the single preceding row to the end, where an odd row may remain.
-                int single = layout.Slots[hole - 1];
-                int singleRow = layout.PluginRows[hole - 1];
-                Array.Copy(layout.Slots, hole + 1, layout.Slots, hole - 1, layout.Count - hole - 1);
-                Array.Copy(layout.PluginRows, hole + 1, layout.PluginRows, hole - 1, layout.Count - hole - 1);
-                layout.Count--;
-                layout.Slots[layout.Count - 1] = single;
-                layout.PluginRows[layout.Count - 1] = singleRow;
-            }
-            layout.NetPos = layout.PositionOf(4);
-            if (gpuContent != GpuTaskbarContent.Usage)
-            {
-                int gpu = layout.PositionOf(3);
-                if (gpu >= 0) layout.TempPos = gpu + (gpuContent == GpuTaskbarContent.Both ? 1 : 0);
-            }
-
-            if (vertical)
-                ComputeVerticalLayout(layout, availableWidthDip);
-            else
-            {
-                layout.Groups = (layout.Count + 1) / 2;
-                float left = 0f;
-                for (int g = 0; g < layout.Groups; g++)
-                {
-                    if (g > 0) left += ITEM_GAP;
-                    layout.GroupLefts[g] = left;
-                    left += layout.GroupW(g);
-                }
-                layout.Width = left;
-            }
-            _cachedLayout = layout;
-            return layout;
         }
 
         private static void ComputeVerticalLayout(OverlayLayout l, float availableWidthDip)
@@ -486,7 +470,7 @@ namespace deskmonitor
             }
             int pos = l.PositionOf(slot);
             if (!TryPosRect(l, top, mid, bottom, pos, out r)) return false;
-            if (slot == 4 || (slot == 3 && l.GpuContent == GpuTaskbarContent.Both))
+            if (!l.Inline(slot) && (slot == 4 || (slot == 3 && l.GpuContent == GpuTaskbarContent.Both)))
                 r.bottom = bottom;
             return true;
         }
@@ -655,13 +639,24 @@ namespace deskmonitor
                 WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_SET_INTERVAL, IntPtr.Zero, IntPtr.Zero);
         }
 
-        // Per-metric sampling switches (设置 → 采样): one bit per hit slot (SystemSampler's
+        // Per-metric sampling switches (设置 → 模块): one bit per hit slot (SystemSampler's
         // Mask constants, in slot order). A cleared bit = sampling off: the slot is HIDDEN
         // (the later metrics shift forward to fill its row position — ComputeLayout; an
         // emptied group frees its width — ResizeForLayout) and its left-click press is
         // suppressed (hover retained). Same volatile single-writer contract as
         // _clickDisabledTargets.
         private volatile int _samplingEnabledMask = SystemSampler.DefaultMask;
+        private volatile MetricDisplay _display = MetricDisplay.Default;
+        private int VisibleMetricMask => _display.VisibleMask(_samplingEnabledMask);
+
+        internal void SetMetricDisplay(MetricDisplay display)
+        {
+            bool resize = VisibleMetricMask != display.VisibleMask(_samplingEnabledMask);
+            _display = display;
+            if (OverlayHwnd != IntPtr.Zero)
+                WindowInterop.PostMessageW(OverlayHwnd, resize ? WindowInterop.WM_APP_SET_METRICS
+                    : WindowInterop.WM_APP_SNAPSHOT, IntPtr.Zero, IntPtr.Zero);
+        }
 
         /// <summary>Thread-safe: replace the per-metric sampling mask and ask the taskbar
         /// thread to re-layout + re-sample immediately (hidden slots vanish without waiting
@@ -705,15 +700,6 @@ namespace deskmonitor
         internal void SetShowSeparators(bool on)
         {
             _showSeparators = on;
-            if (OverlayHwnd != IntPtr.Zero)
-                WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_SNAPSHOT, IntPtr.Zero, IntPtr.Zero);
-        }
-
-        private volatile bool _centerSingleRows = true;
-
-        internal void SetCenterSingleRows(bool on)
-        {
-            _centerSingleRows = on;
             if (OverlayHwnd != IntPtr.Zero)
                 WindowInterop.PostMessageW(OverlayHwnd, WindowInterop.WM_APP_SNAPSHOT, IntPtr.Zero, IntPtr.Zero);
         }
@@ -927,6 +913,8 @@ namespace deskmonitor
         // flip; read on the WPF UI thread.
         private volatile bool _layoutVertical;
         private volatile float _layoutAvailWidth;
+        // Horizontal columns depend on the height available on this monitor.
+        private volatile float _bandHeightDip = 48f;
         private volatile PluginSnapshot _pluginGeometry = PluginSnapshot.Empty;
 
         // Mirror the taskbar thread's layout basis for the accessors below.
@@ -976,7 +964,7 @@ namespace deskmonitor
             return TryDetailRect(l, 0f, 0f, 0f, target, out var rect) ? (rect.top + rect.bottom) / 2f : 0f;
         }
 
-        // Post only an integer key to Win32. The selection object preserves the device
+        // Post only an integer key to Win32. The selection object preserves the item
         // identity and ensures a closing flyout can only clear its own highlight.
         private readonly ConcurrentDictionary<int, OverlayDetailSelection> _detailRequests =
             new ConcurrentDictionary<int, OverlayDetailSelection>();
@@ -1377,16 +1365,11 @@ namespace deskmonitor
             state.NetFormat = netFormat;
             state.StripLabelFormat = stripLabelFormat;
             state.StripValueFormat = stripValueFormat;
-            var pluginIconFormat = dwrite.CreateTextFormat(PluginRow.FontFamily, 13f);
-            pluginIconFormat.Object.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            pluginIconFormat.Object.SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
-            state.PluginIconFormat = pluginIconFormat;
             state.BatteryRingIconFormat = CreateBatteryIconFormat(dwrite, 13f);
             state.PluginBadgeFormat = dwrite.CreateTextFormat("Segoe UI", 6f);
             state.PluginBadgeFormat.Object.SetTextAlignment(DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_CENTER);
             state.PluginBadgeFormat.Object.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             state.PluginBadgeFormat.Object.SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
-            state.BatterySmallRingIconFormat = CreateBatteryIconFormat(dwrite, 11f);
 
             // === Step 6: the device pipeline (D3D11 → DXGI swap chain → D2D1 → DComp) ===
             // CreateDeviceResources is the SAME method the post-device-loss recovery runs
@@ -1614,6 +1597,10 @@ namespace deskmonitor
             ctx.BeginDraw();
             ctx.Clear();   // IntPtr.Zero → transparent
 
+            s.Display = s.Owner._display;
+            s.Modules = layout.Modules;
+            s.Compact = layout.Compact;
+            s.Separators = s.Owner._showSeparators;
             if (layout.Vertical) DrawVertical(s, layout);
             else DrawHorizontal(s, layout);
 
@@ -1628,6 +1615,7 @@ namespace deskmonitor
             var presentHr = s.SwapChain.Object.Present(0, 0);   // DXGI_STATUS_OCCLUDED is success
             if (IsDeviceLost(s, presentHr)) { OnDeviceLost(s, "Present", presentHr); return; }
             presentHr.ThrowOnError();
+            s.Owner.PublishPreview(s);
         }
 
         // The two-row grid (the Win11 taskbar + horizontal classical taskbars).
@@ -1696,56 +1684,31 @@ namespace deskmonitor
             // item occupies whole — 网络's column and 两者's GPU block are single two-row
             // items, no divider cuts them (the 2026-10-17 request); a shared stacked cell
             // keeps the line when both rows are occupied.
-            if (s.Owner._showSeparators)
+            if (s.Separators)
             {
                 const float lineHalf = 0.5f;
                 // SlotVisible guard: GPU's sampling can be off while the content setting stays
                 // 两者 — PositionOf would then be -1, and -1/2 truncates to 0 (group 0!).
-                int gpuBlockGroup = layout.GpuContent == GpuTaskbarContent.Both && layout.SlotVisible(3)
+                int gpuBlockGroup = layout.GpuContent == GpuTaskbarContent.Both && layout.SlotVisible(3) && !layout.Inline(3)
                     ? layout.PositionOf(3) / 2 : -1;
-                int netBlockGroup = layout.NetVisible ? layout.NetPos / 2 : -1;
+                int netBlockGroup = layout.NetVisible && !layout.Inline(4) ? layout.NetPos / 2 : -1;
                 bool boundaryBefore = false;
                 for (int g = 0; g < layout.Groups; g++)
                 {
                     float gx0 = layout.GroupLeft(g);
                     float gx1 = gx0 + layout.GroupW(g);
                     if (boundaryBefore)
-                        ctx.FillRectangle(new D2D_RECT_F { left = gx0 - lineHalf, top = top, right = gx0 + lineHalf, bottom = bottom }, s.SeparatorBrush);
+                    {
+                        float boundary = (gx0 + layout.GroupLeft(g - 1) + layout.GroupW(g - 1)) / 2f;
+                        ctx.FillRectangle(new D2D_RECT_F { left = boundary - lineHalf, top = top, right = boundary + lineHalf, bottom = bottom }, s.SeparatorBrush);
+                    }
                     if (g != netBlockGroup && g != gpuBlockGroup && layout.SlotAt(g * 2 + 1) >= 0)
                         ctx.FillRectangle(new D2D_RECT_F { left = gx0, top = mid - lineHalf, right = gx1, bottom = mid + lineHalf }, s.SeparatorBrush);
                     boundaryBefore = true;
                 }
             }
 
-            // One row per visible slot. GPU falls back to "--" when no adapter exists at
-            // all (or dxcore.dll is missing) — unrelated to the sampling switches.
-            DrawSlotRow(ctx, s, layout, top, mid, bottom, 0, "CPU", $"{s.Snapshot.CpuPercent:F0}%");
-            DrawSlotRow(ctx, s, layout, top, mid, bottom, 1, "内存", $"{s.Snapshot.RamPercent:F0}%");
-            DrawSlotRow(ctx, s, layout, top, mid, bottom, 2, "磁盘", $"{s.Snapshot.DiskPercent:F0}%");
-            DrawPluginRows(ctx, s, layout, top, mid, bottom);
-            // …and GPU's rows (任务栏显示): 使用率/温度 draw ONE labelled row each (温度
-            // swaps the utilization row in place); 两者 is ONE 网络-style two-row block —
-            // the single "GPU" label vertically centred, usage over temperature.
-            GpuRowValues(s, out string gpuUsageText, out string gpuTempText);
-            if (layout.GpuContent == GpuTaskbarContent.Both)
-                DrawGpuBothBlock(ctx, s, layout, top, mid, bottom, gpuUsageText, gpuTempText);
-            else if (layout.TempPos >= 0)
-                DrawPosRow(ctx, s, layout, top, mid, bottom, layout.TempPos, "GPU", gpuTempText);
-            else
-                DrawSlotRow(ctx, s, layout, top, mid, bottom, 3, "GPU", gpuUsageText);
-
-            // 网络 column: ↑/↓ is the "label" (flush-left), the rate is the "value" (flush-right)
-            // — same label/value split as the stacked groups, just stacked ↑ over ↓.
-            if (TrySlotRect(layout, top, mid, bottom, 4, out var netRect))
-            {
-                float netInset = RowInset(layout.Compact);
-                var netUp   = new D2D_RECT_F { left = netRect.left + netInset, top = top, right = netRect.right - netInset, bottom = mid };
-                var netDown = new D2D_RECT_F { left = netRect.left + netInset, top = mid, right = netRect.right - netInset, bottom = bottom };
-                ctx.DrawText("↑", s.LabelFormat, netUp, s.LabelBrush);
-                ctx.DrawText(NetRateFormatter.Format(s.Snapshot.NetUpBytesPerSec), s.NetFormat, netUp, s.TextBrush);
-                ctx.DrawText("↓", s.LabelFormat, netDown, s.LabelBrush);
-                ctx.DrawText(NetRateFormatter.Format(s.Snapshot.NetDownBytesPerSec), s.NetFormat, netDown, s.TextBrush);
-            }
+            DrawMetricRows(ctx, s, layout, top, mid, bottom);
 
             // 悬浮模式: the card's own 1px outline, drawn LAST so the fills above cannot cover it —
             // they run edge-to-edge here (pad = 0), which is exactly what would eat it. This is
@@ -1811,7 +1774,7 @@ namespace deskmonitor
             // strip, or a whole two-line block — so no line ever cuts a metric's label off
             // its own value. Columns can end at different heights; the column separator
             // runs the full grid height, a column's last row simply has no line under it.
-            if (s.Owner._showSeparators)
+            if (s.Separators)
             {
                 const float lineHalf = 0.5f;
                 if (layout.TwoLine)
@@ -1854,64 +1817,9 @@ namespace deskmonitor
                 }
             }
 
-            if (!layout.TwoLine)
-            {
-                DrawSlotRow(ctx, s, layout, 0f, 0f, 0f, 0, "CPU", $"{s.Snapshot.CpuPercent:F0}%");
-                DrawSlotRow(ctx, s, layout, 0f, 0f, 0f, 1, "内存", $"{s.Snapshot.RamPercent:F0}%");
-                DrawSlotRow(ctx, s, layout, 0f, 0f, 0f, 2, "磁盘", $"{s.Snapshot.DiskPercent:F0}%");
-                DrawPluginRows(ctx, s, layout, 0f, 0f, 0f);
-                GpuRowValues(s, out string gpuUsageText, out string gpuTempText);
-                if (layout.GpuContent == GpuTaskbarContent.Both)
-                    DrawGpuBothBlock(ctx, s, layout, 0f, 0f, 0f, gpuUsageText, gpuTempText);
-                else if (layout.TempPos >= 0)
-                    DrawPosRow(ctx, s, layout, 0f, 0f, 0f, layout.TempPos, "GPU", gpuTempText);
-                else
-                    DrawSlotRow(ctx, s, layout, 0f, 0f, 0f, 3, "GPU", gpuUsageText);
-
-                // 网络's two rows: ↑/↓ flush-left labels, rates flush-right — the same split as
-                // the horizontal column, stacked instead of side by side.
-                if (TrySlotRect(layout, 0f, 0f, 0f, 4, out var netRect))
-                {
-                    float netInset = RowInset(layout.Compact);
-                    float midY = netRect.top + layout.RowH;
-                    var netUp   = new D2D_RECT_F { left = netRect.left + netInset, top = netRect.top, right = netRect.right - netInset, bottom = midY };
-                    var netDown = new D2D_RECT_F { left = netRect.left + netInset, top = midY, right = netRect.right - netInset, bottom = netRect.bottom };
-                    ctx.DrawText("↑", s.LabelFormat, netUp, s.LabelBrush);
-                    ctx.DrawText(NetRateFormatter.Format(s.Snapshot.NetUpBytesPerSec), s.NetFormat, netUp, s.TextBrush);
-                    ctx.DrawText("↓", s.LabelFormat, netDown, s.LabelBrush);
-                    ctx.DrawText(NetRateFormatter.Format(s.Snapshot.NetDownBytesPerSec), s.NetFormat, netDown, s.TextBrush);
-                }
-                return;
-            }
-
-            DrawStripBlock(ctx, s, layout, 0, "CPU", $"{s.Snapshot.CpuPercent:F0}%");
-            DrawStripBlock(ctx, s, layout, 1, "内存", $"{s.Snapshot.RamPercent:F0}%");
-            DrawStripBlock(ctx, s, layout, 2, "磁盘", $"{s.Snapshot.DiskPercent:F0}%");
-            DrawPluginRows(ctx, s, layout, 0f, 0f, 0f);
-            GpuRowValues(s, out string gpuUsageBlockText, out string gpuTempBlockText);
-            if (layout.GpuContent == GpuTaskbarContent.Both)
-                DrawGpuBothStripBlock(ctx, s, layout, gpuUsageBlockText, gpuTempBlockText);
-            else if (layout.TempPos >= 0)
-                DrawStripPosBlock(ctx, s, layout, layout.TempPos, "GPU", gpuTempBlockText);
-            else
-                DrawStripBlock(ctx, s, layout, 3, "GPU", gpuUsageBlockText);
-                if (TrySlotRect(layout, 0f, 0f, 0f, 4, out var netBlock))
-                {
-                    // BOTH modes draw the whole ↑/↓ pair as one four-line cluster
-                    // (DrawNetStripCluster) — the pair is ONE hit slot with no separator
-                    // inside it, and no other form separates the two rows either. 紧凑模式
-                    // gets the tight natural bands, the default the regular strip pitch.
-                    string upText = NetRateFormatter.FormatCompact(s.Snapshot.NetUpBytesPerSec);
-                    string downText = NetRateFormatter.FormatCompact(s.Snapshot.NetDownBytesPerSec);
-                    DrawNetStripCluster(ctx, s, netBlock.left, netBlock.top, netBlock.right, netBlock.bottom,
-                        upText, downText);
-                }
+            DrawMetricRows(ctx, s, layout, 0f, 0f, 0f);
         }
 
-        // One metric's two-line block (the narrow side-taskbar form): its whole block rect —
-        // DrawStripLines owns the label/value split and the padding around it. The position
-        // core (DrawStripPosBlock) also serves slot 3's 温度-only row (温度 swaps the
-        // utilization row; 两者 draws the combined block below instead).
         private static bool TryDetailRect(OverlayLayout layout, float top, float mid, float bottom,
             OverlayDetailTarget target, out D2D_RECT_F rect) => target.Slot < FirstPluginSlot
                 ? TrySlotRect(layout, top, mid, bottom, target.Slot, out rect)
@@ -1922,7 +1830,7 @@ namespace deskmonitor
         {
             int slot = target.Slot;
             if (slot < 0 || brush == null) return;
-            if (slot < FirstPluginSlot || layout.PluginGeometry.SectionFor(slot)?.BatteryOptions != null)
+            if (slot < FirstPluginSlot || layout.PluginGeometry.SectionFor(slot)?.HasItems == true)
             {
                 if (TryDetailRect(layout, top, mid, bottom, target, out var rect))
                     FillMetricHighlight(ctx, rect, brush, s.Floating);
@@ -1955,56 +1863,44 @@ namespace deskmonitor
                 var readings = section.TaskbarRows;
                 bool overflow = rowIndex == section.OverflowRow;
                 var reading = readings[rowIndex];
-                if (section.UsesBatteryRing(rowIndex))
+                var module = layout.StyleAt(pos);
+                s.UseFont(layout.EditorSlotAt(pos));
+                // Icon-only items can use the outside text padding. Keep the same
+                // midpoint and leave a one-DIP gutter between stacked icons.
+                if (!layout.Vertical && layout.UsesCompactIcon(pos))
+                    TryPosRect(layout, 0, mid, s.LogicalHeight, pos, out rect);
+                if (layout.UsesBatteryRing(pos))
                 {
-                    DrawBatteryRing(ctx, s, rect, reading, section.BatteryOptions);
+                    DrawBatteryRing(ctx, s, rect, reading, section.BatteryOptions, module);
                     continue;
                 }
-                if (section.UsesIconOnly(rowIndex))
+                if (layout.UsesIconOnly(pos))
                 {
-                    DrawPluginIcon(ctx, s, rect, reading);
+                    if (reading.IconOnly) DrawPluginIcon(ctx, s, rect, reading, module.Mark);
+                    else if (module.Mark != null) DrawModuleMark(ctx, s, module.Mark, rect, rect.right - rect.left, true);
+                    else DrawFittedGlyph(ctx, s, reading.Glyph, s.Type.Symbol, rect, s.Type.IconSize, s.TextBrush);
                     continue;
                 }
                 string icon = overflow ? "\uEA6C" : reading.Glyph;
                 string value = overflow ? $"+{readings.Count - rowIndex}" : reading.TaskbarValue;
-                if (layout.TwoLine)
+                if (module.PluginStyle != null && string.IsNullOrEmpty(value))
+                    value = string.IsNullOrEmpty(reading.Value) ? reading.Label : reading.Value;
+                if (module.PluginStyle == "Value")
                 {
-                    float pad = StripBlockPad(layout.Compact);
-                    float lineH = (rect.bottom - rect.top - 2f * pad - STRIP_LINE_GAP) / 2f;
-                    float center = (rect.left + rect.right) / 2f;
-                    var iconRect = new D2D_RECT_F
-                    {
-                        left = center - 6.5f, right = center + 6.5f,
-                        top = rect.top + pad, bottom = rect.top + pad + lineH,
-                    };
-                    var valueRect = rect;
-                    valueRect.top = iconRect.bottom + STRIP_LINE_GAP;
-                    valueRect.bottom -= pad;
-                    ctx.DrawText(icon, s.PluginIconFormat, iconRect, s.LabelBrush);
-                    ctx.DrawText(value, s.StripValueFormat, valueRect, s.TextBrush);
+                    DrawFittedPluginValue(ctx, s, rect, value);
+                    continue;
                 }
-                else
-                {
-                    float inset = RowInset(layout.Compact);
-                    rect.left += inset;
-                    rect.right -= inset;
-                    ctx.DrawText(icon, s.PluginIconFormat, rect, s.LabelBrush);
-                    ctx.DrawText(value, s.ValueFormat, rect, s.TextBrush);
-                }
+                var badge = rect;
+                if (!layout.Vertical) TryPosRect(layout, 0, mid, s.LogicalHeight, pos, out badge);
+                if (layout.TwoLine) badge.bottom = (rect.top + rect.bottom) / 2;
+                else badge.right = Math.Min(rect.right, rect.left + FitPluginIcon(module.IconSize, badge.bottom - badge.top) + 5f);
+                if (reading.IconOnly && !overflow) DrawPluginIcon(ctx, s, badge, reading, module.Mark);
+                else if (module.Mark != null) DrawModuleMark(ctx, s, module.Mark, badge, badge.right - badge.left, true);
+                else DrawFittedGlyph(ctx, s, icon, s.Type.Symbol, badge, s.Type.IconSize, s.LabelBrush);
+                if (layout.TwoLine) rect.top = badge.bottom;
+                else rect.left = badge.right;
+                DrawFittedPluginValue(ctx, s, rect, value);
             }
-        }
-
-        private static void DrawStripBlock(
-            IComObject<ID2D1DeviceContext> ctx, RenderState s, OverlayLayout layout,
-            int slot, string label, string value)
-            => DrawStripPosBlock(ctx, s, layout, layout.PositionOf(slot), label, value);
-
-        private static void DrawStripPosBlock(
-            IComObject<ID2D1DeviceContext> ctx, RenderState s, OverlayLayout layout,
-            int pos, string label, string value)
-        {
-            if (!TryPosRect(layout, 0f, 0f, 0f, pos, out var r)) return;
-            DrawStripLines(ctx, s, r.left, r.top, r.right, r.bottom, label, value);
         }
 
         // 任务栏显示 两者's GPU block in the two-line strip form: ONE multi-line block
@@ -2020,7 +1916,7 @@ namespace deskmonitor
         {
             if (!TrySlotRect(layout, 0f, 0f, 0f, 3, out var r)) return;
             const float inset = 2f;
-            bool compact = s.Owner._compactLayout;
+            bool compact = s.Compact;
             float pad = StripBlockPad(compact);
             float contentTop = r.top + pad;
             float contentBottom = r.bottom - pad;
@@ -2042,9 +1938,9 @@ namespace deskmonitor
                 usageRect = new D2D_RECT_F { left = r.left + inset, top = contentTop + lineH + STRIP_LINE_GAP, right = r.right - inset, bottom = contentTop + 2f * (lineH + STRIP_LINE_GAP) };
                 tempRect = new D2D_RECT_F { left = r.left + inset, top = usageRect.bottom + STRIP_LINE_GAP, right = r.right - inset, bottom = contentBottom };
             }
-            ctx.DrawText("GPU", s.StripLabelFormat, labelRect, s.LabelBrush);
-            ctx.DrawText(usageValue, s.StripValueFormat, usageRect, s.TextBrush);
-            ctx.DrawText(tempValue, s.StripValueFormat, tempRect, s.TextBrush);
+            DrawMetricLabel(ctx, s, 3, labelRect, strip: true);
+            ctx.DrawText(usageValue, s.Type.Center, usageRect, s.TextBrush);
+            ctx.DrawText(tempValue, s.Type.Center, tempRect, s.TextBrush);
         }
 
         // The 网络 strip block in BOTH modes: ↑/↓ with their rates as ONE four-line cluster.
@@ -2060,7 +1956,7 @@ namespace deskmonitor
             float left, float top, float right, float bottom, string upValue, string downValue)
         {
             const float inset = 2f;
-            bool compact = s.Owner._compactLayout;
+            bool compact = s.Compact;
             float contentTop = top + StripBlockPad(compact);
             float contentBottom = bottom - StripBlockPad(compact);
             float labelBand, valueBand;
@@ -2075,10 +1971,10 @@ namespace deskmonitor
             var downLabel = new D2D_RECT_F { left = left + inset, top = y, right = right - inset, bottom = y + labelBand };
             y += labelBand + STRIP_LINE_GAP;
             var downRect = new D2D_RECT_F { left = left + inset, top = y, right = right - inset, bottom = y + valueBand };
-            ctx.DrawText("↑", s.StripLabelFormat, upLabel, s.LabelBrush);
-            ctx.DrawText(upValue, s.StripValueFormat, upRect, s.TextBrush);
-            ctx.DrawText("↓", s.StripLabelFormat, downLabel, s.LabelBrush);
-            ctx.DrawText(downValue, s.StripValueFormat, downRect, s.TextBrush);
+            DrawMetricLabel(ctx, s, 4, upLabel, strip: true);
+            ctx.DrawText(upValue, s.Type.Center, upRect, s.TextBrush);
+            DrawMetricLabel(ctx, s, 4, downLabel, strip: true, download: true);
+            ctx.DrawText(downValue, s.Type.Center, downRect, s.TextBrush);
         }
 
         // The two lines of one strip ROW: a small dim label over a full-size value, both
@@ -2092,39 +1988,17 @@ namespace deskmonitor
         // surface rather than separating a label from a value.
         private static void DrawStripLines(
             IComObject<ID2D1DeviceContext> ctx, RenderState s,
-            float left, float top, float right, float bottom, string label, string value)
+            float left, float top, float right, float bottom, int slot, string value)
         {
             const float inset = 2f;
-            float pad = StripBlockPad(s.Owner._compactLayout);
+            float pad = StripBlockPad(s.Compact);
             float contentTop = top + pad;
             float contentBottom = bottom - pad;
             float lineH = (contentBottom - contentTop - STRIP_LINE_GAP) / 2f;
             var labelRect = new D2D_RECT_F { left = left + inset, top = contentTop, right = right - inset, bottom = contentTop + lineH };
             var valueRect = new D2D_RECT_F { left = left + inset, top = contentTop + lineH + STRIP_LINE_GAP, right = right - inset, bottom = contentBottom };
-            ctx.DrawText(label, s.StripLabelFormat, labelRect, s.LabelBrush);
-            ctx.DrawText(value, s.StripValueFormat, valueRect, s.TextBrush);
-        }
-
-        // One metric's row: label flush-left and value flush-right against the same cell
-        // rect — values form one right-aligned column on the group's right edge, labels a
-        // left-aligned column on its left, with the gap floating between them. A hidden
-        // slot (sampling off) has no rect and draws nothing. The position core
-        // (DrawPosRow) also serves slot 3's 温度-only row (温度 swaps the utilization row;
-        // 两者 draws the combined block below instead).
-        private static void DrawSlotRow(
-            IComObject<ID2D1DeviceContext> ctx, RenderState s, OverlayLayout layout,
-            float top, float mid, float bottom, int slot, string label, string value)
-            => DrawPosRow(ctx, s, layout, top, mid, bottom, layout.PositionOf(slot), label, value);
-
-        private static void DrawPosRow(
-            IComObject<ID2D1DeviceContext> ctx, RenderState s, OverlayLayout layout,
-            float top, float mid, float bottom, int pos, string label, string value)
-        {
-            if (!TryPosRect(layout, top, mid, bottom, pos, out var r)) return;
-            float inset = RowInset(layout.Compact);
-            var cell = new D2D_RECT_F { left = r.left + inset, top = r.top, right = r.right - inset, bottom = r.bottom };
-            ctx.DrawText(label, s.LabelFormat, cell, s.LabelBrush);
-            ctx.DrawText(value, s.ValueFormat, cell, s.TextBrush);
+            DrawMetricLabel(ctx, s, slot, labelRect, strip: true);
+            ctx.DrawText(value, s.Type.Center, valueRect, s.TextBrush);
         }
 
         // 任务栏显示 两者's GPU block — 网络's form for one metric (either orientation's
@@ -2138,16 +2012,21 @@ namespace deskmonitor
             float top, float mid, float bottom, string usageValue, string tempValue)
         {
             if (!TrySlotRect(layout, top, mid, bottom, 3, out var block)) return;
+            if (!layout.Vertical)
+            {
+                DrawHorizontalMetric(ctx, s, layout, 3, block, usageValue, tempValue);
+                return;
+            }
             float inset = RowInset(layout.Compact);
             var cell = new D2D_RECT_F { left = block.left + inset, top = block.top, right = block.right - inset, bottom = block.bottom };
             var usageRow = new D2D_RECT_F { left = cell.left, top = cell.top, right = cell.right, bottom = cell.top + (cell.bottom - cell.top) / 2f };
             var tempRow = new D2D_RECT_F { left = cell.left, top = usageRow.bottom, right = cell.right, bottom = cell.bottom };
-            ctx.DrawText("GPU", s.LabelFormat, cell, s.LabelBrush);
-            ctx.DrawText(usageValue, s.ValueFormat, usageRow, s.TextBrush);
-            ctx.DrawText(tempValue, s.ValueFormat, tempRow, s.TextBrush);
+            DrawMetricLabel(ctx, s, 3, cell, usageValue, tempValue);
+            ctx.DrawText(usageValue, s.Type.Value, usageRow, s.TextBrush);
+            ctx.DrawText(tempValue, s.Type.Value, tempRow, s.TextBrush);
         }
 
-        // The GPU slot's taskbar value strings. 任务栏显示 (设置 → 采样项目 → GPU) picks
+        // The GPU slot's taskbar value strings. 任务栏显示 (设置 → 外观 → 状态栏 → GPU) picks
         // WHICH rows exist — that's the layout's packing, callers gate on the layout —
         // this picks what they SAY: the utilization headline (per 显示方式) and the
         // temperature headline (per 温度来源) in the 温度单位 format (GpuTempText, shared
@@ -2157,8 +2036,9 @@ namespace deskmonitor
         {
             usageValue = s.Snapshot.GpuAvailable ? $"{s.Snapshot.GpuPercent:F0}%" : "--";
             tempValue = GpuTempText.Format(
-                s.Snapshot.GpuTempValid ? s.Snapshot.GpuTempCelsius : double.NaN,
-                s.Owner._gpuTempFahrenheit);
+                s.IsDraft ? s.PreviewGpu.Temperature(s.Snapshot.Gpus) :
+                    s.Snapshot.GpuTempValid ? s.Snapshot.GpuTempCelsius : double.NaN,
+                s.IsDraft ? s.PreviewGpu.Fahrenheit : s.Owner._gpuTempFahrenheit);
         }
 
         // Apply the controller's latest publication on this HWND's own thread. Sampling
@@ -2189,9 +2069,9 @@ namespace deskmonitor
             var section = plugins.SectionFor(target.Slot);
             if (section == null || section.OverlayRows == 0) return false;
             if (target.IsOverflow) return section.OverflowRow >= 0;
-            if (target.DeviceId == null) return true;
+            if (target.ItemId == null) return true;
             for (int row = 0; row < section.OverlayRows; row++)
-                if (StringComparer.OrdinalIgnoreCase.Equals(target.DeviceId, section.OverlayDeviceId(row))) return true;
+                if (StringComparer.OrdinalIgnoreCase.Equals(target.ItemId, section.OverlayItemId(row))) return true;
             return false;
         }
 
@@ -2417,10 +2297,10 @@ namespace deskmonitor
 
         private static void ReleaseTextResources(RenderState s)
         {
-            ReleaseCom(ref s.PluginIconFormat);
+            foreach (var format in s.Formats.Values) format.Dispose();
+            s.Formats.Clear();
             ReleaseCom(ref s.PluginBadgeFormat);
             ReleaseCom(ref s.BatteryRingIconFormat);
-            ReleaseCom(ref s.BatterySmallRingIconFormat);
             ReleaseCom(ref s.StripValueFormat);
             ReleaseCom(ref s.StripLabelFormat);
             ReleaseCom(ref s.NetFormat);
@@ -2523,6 +2403,7 @@ namespace deskmonitor
 
         private static void ComputeFloatingTargetSize(RenderState s, uint dpi, out int width, out int height)
         {
+            s.Owner._bandHeightDip = s.FloatingHeightDip;
             var layout = s.Owner.GetLayout(false, 0f);
             width = layout.Width > 0f ? DpiScaleCeil(layout.Width, dpi) : 0;
             height = layout.Width > 0f ? DpiScaleCeil(s.FloatingHeightDip, dpi) : 0;
@@ -2588,7 +2469,7 @@ namespace deskmonitor
         }
 
         // --------------------------------------------------------------------
-        // Resize the overlay to the current layout's size (a 设置 → 采样 toggle hid or
+        // Resize the overlay to the current layout's size (a 设置 → 模块 toggle hid or
         // revealed slots). The HandleDpiChange dance driven by ComputeTargetSize: the
         // swap chain must be resized with the window, and the anchor recomputed (it
         // depends on our size). Horizontal modes only ever change width; a vertical
@@ -4332,6 +4213,7 @@ namespace deskmonitor
         {
             if (!vertical)
             {
+                if (bandH > 0) _bandHeightDip = bandH * (float)USER_DEFAULT_SCREEN_DPI / dpi;
                 width = DpiScaleInt((int)GetLayout(false, 0f).Width, dpi);
                 height = bandH;
                 return;
@@ -4682,10 +4564,10 @@ namespace deskmonitor
 
                         // A slot whose window is pinned is press-disabled (hover still
                         // works) — the pinned window owns it until unpinned or closed.
-                        // Same for a slot whose sampling is off (设置 → 采样): it is
+                        // Same for a slot whose sampling is off (设置 → 模块): it is
                         // hidden and has no data, so a press must do nothing. (Hit-test
                         // already never returns hidden slots; this is the second line.)
-                        if (clicked.Slot >= 0 && (!IsSlotEnabled(s.Owner._samplingEnabledMask, clicked.Slot)
+                        if (clicked.Slot >= 0 && (!s.Owner.IsModuleVisible(clicked.Slot)
                             || s.Owner._clickDisabledTargets.Contains(clicked)))
                             return IntPtr.Zero;
 
@@ -4735,7 +4617,7 @@ namespace deskmonitor
                     // The window became a flyout again after unpinning.
                     var s = StateOf(hwnd);
                     if (s != null && s.Owner._detailRequests.TryRemove(wParam.ToInt32(), out var selection)
-                        && IsSlotEnabled(s.Owner._samplingEnabledMask, selection.Target.Slot)
+                        && s.Owner.IsModuleVisible(selection.Target.Slot)
                         && IsDetailVisible(s.Owner._pluginGeometry, selection.Target))
                     {
                         s.Selected = selection;
@@ -4898,21 +4780,16 @@ namespace deskmonitor
 
                 case WindowInterop.WM_APP_SET_METRICS:
                 {
-                    // UI thread flipped a per-metric sampling switch (SetMetricSamplingMask;
-                    // the sampler already has the new mask), the GPU 任务栏显示 content
-                    // (SetGpuTempDisplay — slot 3's row count, and so the layout width,
-                    // changes with it), 紧凑模式 (SetCompactLayout — the item pitch changes),
-                    // or 项目顺序 (SetItemOrder) — resize to the new layout (hidden slots
-                    // free their space), then re-sample + redraw now.
+                    // Sampling, visibility, GPU content, compact mode and ordering share
+                    // this resize path. Redraw from the controller's published snapshot.
                     var s = StateOf(hwnd);
                     if (s != null)
                     {
                         // Drop a stale selection/hover on a now-hidden slot (normally App
                         // closing the column's windows already deselected via RequestDeselect
                         // — belt-and-braces for the race).
-                        int mask = s.Owner._samplingEnabledMask;
-                        if (s.Selected != null && !IsSlotEnabled(mask, s.Selected.Target.Slot)) s.Selected = null;
-                        if (s.Hovered.Slot >= 0 && !IsSlotEnabled(mask, s.Hovered.Slot)) s.Hovered = OverlayDetailTarget.None;
+                        if (s.Selected != null && !s.Owner.IsModuleVisible(s.Selected.Target.Slot)) s.Selected = null;
+                        if (s.Hovered.Slot >= 0 && !s.Owner.IsModuleVisible(s.Hovered.Slot)) s.Hovered = OverlayDetailTarget.None;
                         ResizeForLayout(hwnd, s);
                         DrawPublishedSnapshot(s);
                     }
@@ -5285,7 +5162,7 @@ namespace deskmonitor
         }
 
         /// <summary>Holds the DirectX resources and mutable UI state for one window.</summary>
-        private sealed class RenderState
+        private sealed partial class RenderState
         {
             // ---- device pipeline: created by CreateDeviceResources, torn down as a set by
             // ReleaseDeviceResources. It lives here (never in Start() locals) so a device loss
@@ -5310,11 +5187,12 @@ namespace deskmonitor
             // DirectWrite factory + formats: kept alive for the whole HWND lifetime, not just
             // the Start() stack. Device-loss recovery keeps them; final teardown releases them.
             public IComObject<IDWriteFactory> DWriteFactory;
+            public MetricDisplay Display = MetricDisplay.Default;
+            public ModuleLayout Modules = ModuleLayout.Default;
             public IComObject<IDWriteTextFormat> LabelFormat;
             public IComObject<IDWriteTextFormat> ValueFormat;
             public IComObject<IDWriteTextFormat> NetFormat;   // flush-right (TRAILING), for the net rates
             public IComObject<IDWriteTextFormat> StripLabelFormat;   // vertical two-line form: 11px, CENTRED
-            public IComObject<IDWriteTextFormat> PluginIconFormat;
             public IComObject<IDWriteTextFormat> PluginBadgeFormat;
             public NativePluginTip PluginTip;
             public IComObject<ID2D1Brush> PluginStatusBrush;
@@ -5322,7 +5200,6 @@ namespace deskmonitor
             public readonly Dictionary<string, IComObject<ID2D1PathGeometry>[]> PluginPaths =
                 new Dictionary<string, IComObject<ID2D1PathGeometry>[]>(StringComparer.Ordinal);
             public IComObject<IDWriteTextFormat> BatteryRingIconFormat;
-            public IComObject<IDWriteTextFormat> BatterySmallRingIconFormat;
             public IComObject<IDWriteTextFormat> StripValueFormat;   // vertical two-line form: 13px, CENTRED
             public IComObject<ID2D1Brush> TextBrush;
             public IComObject<ID2D1Brush> LabelBrush;   // dimmed TextBrush for metric labels / ↑↓

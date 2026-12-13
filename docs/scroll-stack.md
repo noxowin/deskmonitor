@@ -10,10 +10,10 @@ Three files, one design. **`src/UI/Common/TouchDragScrollViewer.cs` is the singl
 | `SnappyScrollPhysics.cs` | `IScrollPhysics` replacement: library-equivalent feel + two bugfixes |
 | `ScrollCacheDuringTouch.cs` | Attached behavior: windowed `BitmapCache` during touch drags, gated by the process-wide UAC-safety switch (currently OFF) |
 
-**Where it is used:** the settings pages' content, including the selected plugin's
-information pane, the five detail views' process lists and the plugin readings list. These use
+**Where it is used:** the settings pages' content, including the unified module list
+and inline repository, the five detail views' process lists and the plugin readings list. These use
 `TouchDragScrollViewer` with `SnappyScrollPhysics` and `ScrollCacheDuringTouch.Enabled="True"`.
-Inline plugin readings scroll with the rest of the selected plugin's information. The taskbar
+All installed plugin cards and the repository share the module page's scroller. The taskbar
 flyout supplies bounded scrollers for generic plugin readings and nearby devices. The battery flyout switches
 between the overview and device options within the same panel.
 

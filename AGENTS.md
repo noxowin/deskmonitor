@@ -20,7 +20,7 @@ This file provides guidance to AI coding agents when working with code in this r
 ## What this is
 
 A Windows taskbar widget: a self-drawn taskbar overlay (default CPU/内存, 磁盘/GPU, 网络 ↑/↓;
-外观 → 项目顺序 reorders; GPU 任务栏显示 = 使用率/温度/两者) that pops up a fluent acrylic detail
+外观 → 状态栏 edits a draft, only 应用 persists it, see settings-plumbing §19) that pops up a fluent acrylic detail
 window on click. WPF on .NET
 Framework 4.8. **No main window**; the only persistent UI is that overlay — optionally detached
 into a free-floating card widget (设置 → 外观 → 悬浮模式, gotchas §36). The process stays alive via
@@ -82,8 +82,9 @@ Follow the [separate release repositories](README.md#发布仓库) for the app a
 
 **One process: WPF UI + one sampling STA + N overlay STAs.** `SamplingController` owns the only
 `SystemSampler`; `TaskbarOverlayManager` creates one native `TaskbarWindow` per selected display,
-each with its own `RenderState`, DirectN pipeline and `SetParent` target. Layout has 6 hit
-slots and two taskbar families plus side-docked forms; floating mode remains a SINGLE window.
+each with its own `RenderState`, DirectN pipeline and `SetParent` target. Layout has 5 built-in
+hit slots plus one per plugin. Independent plugin items use scoped reading IDs (docs/architecture.md).
+Floating mode stays a SINGLE window.
 The WPF thread owns detail/settings/menu windows.
 
 **Single source of truth:** controller publishes one snapshot; overlays redraw it independently,
@@ -106,9 +107,9 @@ reference a folder.
 pair in the csproj — it must stay, or the build loses `Main`.
 
 **Adding a metric:** new `XxxSampler` (Sampling/) + `XxxDetailView` (UI/Details/), wired into
-`SystemSampler.Sample` / `DetailWindow.ShowColumn` — plus a `Mask*` bit + settings.yaml key + a 采样
-card for its sampling switch (SettingsExpander only if it has sub-settings — CPU/内存 are plain
-cards), and one row in `docs/settings-plumbing.md`.
+`SystemSampler.Sample` / `DetailWindow.ShowColumn`. Add a `Mask*` bit, YAML key and a 模块
+enable switch (SettingsExpander only for sub-settings). Wire status bar preferences in
+`SettingsWindow.MetricDisplay.cs` and update `docs/settings-plumbing.md`.
 
 ## Fluent 2 / iNKORE.UI.WPF.Modern design guidelines
 
@@ -172,7 +173,7 @@ statement is a comment at the code site named there. Companion: [`settings-plumb
 22. **深浅色 = `ThemeManager.Current.ApplicationTheme`**; never `GetActualTheme(window)` on DetailWindow; the native overlay tracks the system theme separately.
 23. **Never `<StaticResource …/>`-alias a theme brush in `Window.Resources`** — it freezes the startup scheme.
 24. **采样间隔 is runtime state** — rate samplers normalize over REAL elapsed time, never "1 tick = 1s".
-25. **Sampling mask ≠ pinned-window click mask** — unpinning must not re-enable a sampling-disabled slot (toggle posts `WM_APP_SET_METRICS`; enable primes baselines).
+25. **Visible = sampled AND shown** — keep pin suppression separate. Hiding preserves samples and pins. See settings-plumbing §18.
 26. **合并相同程序 merges BEFORE the top-8 cut**; svchost.exe is exempt.
 27. **svchost→服务命名 runs AFTER the merge**; the hover 描述 is resolved lazily and cached per service.
 28. **磁盘/GPU 显示方式** — the mode picks only the headline; every device is queried each tick, and a mode/index change clears the history.

@@ -20,17 +20,29 @@ disagree, the code wins — fix this file.
   every rebuild. Slots 0–4 identify CPU/内存/磁盘/GPU/网络. Each installed plugin gets a
   distinct runtime slot from 5 upward; `WndProc`
   does the 2D hit-test (left-click toggles a popup, right-click the menu). Slot geometry is
-  DYNAMIC (`ComputeLayout` from the sampling mask + `ItemOrder`): the visible metrics pack into
-  the two-row grid in the user's order (设置 → 外观 → 项目顺序). Each plugin adds rows
+  DYNAMIC (`ComputeModuleLayout` from `VisibleMetricMask`, module preferences and display order). Metrics pack into
+  the two-row grid in the user's order (设置 → 外观 → 状态栏). Each plugin adds rows
   when its current snapshot contains visible readings.
-  A hidden metric leaves no hole (空缺补齐; an odd count's last row may stay empty). 网络 and
-  任务栏显示 两者's GPU usage+temperature are each ONE two-row block; a horizontal block starts
-  at a cell's top. Single rows fill any reserved row in the preceding cell. If that row
-  stays unfilled, the unmatched single row moves to the end. Vertical columns keep each
-  two-row block together. Each plugin has up to four taskbar readings. The battery plugin
-  routes a clicked reading to its device ID and opens the device chooser from the overflow cell.
+  Horizontal packing preserves visible order and prefers adjacent half-height items from
+  the same provider. Unmatched modules keep their own column. Vertical columns keep each
+  two-row block together. The [plugin API](plugin-api.md) defines grouping and overflow.
+  On the UI thread, `PluginDisplayOrder.Observe` allocates editor slots by plugin and reading ID.
+  Overlay STAs resolve those IDs against their current snapshot. `BindItems` restores the
+  original plugin slot and row for hit testing and details. `EditorSlotAt` supplies the
+  separate identity for styling, preview selection and drag ordering.
   Empty groups free their width and the window shrinks (`ResizeForLayout`; slot IDs stay stable).
-  Both forms, every orientation, hit-testing and popup anchors consume this same geometry.
+  Horizontal pairing uses `PackModules` in TaskbarWindow.Modules.cs. Stacked pairs
+  put both readings of 网络 or GPU on one line. All forms, hit-testing and popup anchors
+  consume the resulting geometry. The horizontal layout cache includes the monitor's
+  logical band height. Icon columns reserve the fitted extent plus padding, so a size
+  exceeding the available height cannot create extra whitespace.
+
+  While 状态栏 is visible the first selected overlay renders the current draft into a
+  separate Direct2D target after Present. A short-lived render state borrows the same
+  snapshot and STA resources. It restores the live target and layout cache on every exit.
+  Draft and live text formats are cached separately and released with the overlay's factory.
+  The dispatcher receives a coalesced frame with pixels, DPI, hit rectangles, packed
+  columns, size limits and the draft identity. It ignores stale frames and freezes the drag geometry until pointer release.
   **Two taskbar families**, detected per
   `Start()` run (TrafficMonitor's `CheckWindows11Taskbar`: Win11 version AND the XAML
   `DesktopWindowContentBridge` child — anything else, Windows 10 or an ExplorerPatcher-restored
@@ -105,7 +117,9 @@ render a safe empty snapshot if the first sample has not arrived; they never sam
 
 The UI thread watches the plugin directory and reconciles additions and removals after a short debounce.
 Settings hosts the plugin manager inline and receives the catalog and status updates on the same UI thread.
-Each plugin has its own layout slot and order. The sampling mask controls the built-in metrics.
+Each plugin has its own layout slot and order. The UI thread publishes an immutable `MetricDisplay`
+through TaskbarOverlayManager. Every overlay retains its own DirectWrite measurements and uses
+the same built-in label choices. See settings-plumbing §18 for visibility and replay.
 Plugin sampling queues one background request per enabled plugin with a process-wide limit of
 three. Before asking Explorer to start the one-shot broker, the host checks read and execute
 access on its own executable using the desktop token. An access denial goes to the plugin
@@ -120,8 +134,8 @@ The [plugin API](plugin-api.md) describes the executable contract. The official 
 reads stable plugin release assets. Installation checks the asset checksum, API version, plugin ID
 and version before upgrading the local file and reloading the sampler’s configuration.
 Plugins supply the reading labels, values, icons and detail text. The taskbar, flyout and
-settings consume the same snapshot. The official peripheral-battery background worker records
-fresh readings and computes alerts.
+settings consume the same snapshot. Each provider declaring `batteryPanel` has a separate
+history monitor, alert state and manual refresh counter.
 Opt-in interactive status uses a bounded, session-local read-only mapping at the sampling layer.
 Each poll caches the last decoded payload. The reader closes the mapping after every read and
 checks both sequence and bytes because a restarted publisher can reuse a sequence number.
@@ -169,7 +183,7 @@ Implementation in `DetailWindow`, comments at the sites:
   `TitleBarControl` — standalone it NREs; the ✕ works only because DetailWindow's ctor registers
   the `SystemCommands.CloseWindowCommand` binding). Unpin restores the saved pre-pin position.
 - A pinned detail target is **press-disabled on every overlay** and deselected on its anchor.
-  Unpin restores the click and the highlight. Each battery device has its own target. Other
+  Unpin restores the click and the highlight. Each independent plugin item has its own target. Other
   metrics and plugin dashboards use the layout slot. Each target has at most one pinned window
   across displays. The selection belongs to an individual opening, so closing it only clears
   that opening's highlight.
@@ -262,7 +276,7 @@ src/
     Common/                 formatters · ProcessListTip · ProcessKillMenu (the process lists' right-click 结束进程: list-level menu + confirm card, same rebind-proof pattern as ProcessListTip) · ProcessIconCache (the shared per-exe icon cache) · ChartTipHost/ChartPalette (the shared chart hover tip + colors) · PivotNavButtonFix · FollowTagPanel · the scroll stack
     Details/                the metric IDetailViews
     Charts/                 hand-drawn DrawingContext charts
-    Settings/               SettingsWindow (iNKORE NavigationView shell: 通用 / 外观 / 采样项目 / 插件 + pane-footer 关于) and the plugin management page
+    Settings/               SettingsWindow (通用 / 外观 / 模块 + pane-footer 关于), with one list for built-ins and installed plugins
 ```
 
 **App.xaml under `src/`** needs the explicit `<Page Remove>` + `<ApplicationDefinition Include>`

@@ -18,8 +18,6 @@ namespace deskmonitor
             _loading = true;
             HistorySwitch.IsOn = options.RecordHistory;
             LevelSwitch.IsOn = options.ShowLevelBar;
-            TaskbarStyleBox.SelectedValue = options.TaskbarStyle;
-            if (TaskbarStyleBox.SelectedIndex < 0) TaskbarStyleBox.SelectedIndex = 0;
             LowSwitch.IsOn = options.LowBattery;
             RepeatSwitch.IsOn = options.RepeatLowBattery;
             FullSwitch.IsOn = options.FullBattery;
@@ -57,7 +55,6 @@ namespace deskmonitor
             {
                 RecordHistory = HistorySwitch.IsOn,
                 ShowLevelBar = LevelSwitch.IsOn,
-                TaskbarStyle = TaskbarStyleBox.SelectedValue is BatteryTaskbarStyle style ? style : BatteryTaskbarStyle.IconAndPercent,
                 LowBattery = LowSwitch.IsOn,
                 LowThreshold = Choice(LowThresholdBox, 15),
                 RepeatLowBattery = RepeatSwitch.IsOn,

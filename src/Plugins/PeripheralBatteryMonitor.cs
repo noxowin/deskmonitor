@@ -18,7 +18,6 @@ namespace deskmonitor
 
     public sealed class PeripheralBatteryOptions
     {
-        internal const string PluginId = "monitor.peripheral-battery";
         public bool RecordHistory { get; set; } = true;
         public bool ShowLevelBar { get; set; } = true;
         public BatteryTaskbarStyle TaskbarStyle { get; set; }
@@ -98,7 +97,28 @@ namespace deskmonitor
         private static readonly TimeSpan Cadence = TimeSpan.FromMinutes(30);
         private static readonly TimeSpan MaxGap = TimeSpan.FromHours(1);
         private readonly object _gate = new object();
-        private readonly string _path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "peripheral-battery-history.json");
+        private readonly string _path;
+
+        private static string HistoryPath(string pluginId) =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, $"battery-history.{pluginId}.json");
+
+        internal PeripheralBatteryMonitor(string pluginId) => _path = HistoryPath(pluginId);
+
+        // Only the one-time preview.7 migration can claim the old unscoped history.
+        // Never overwrite an existing provider file or remove the rollback copy.
+        internal static void ImportLegacyHistory(string pluginId)
+        {
+            try
+            {
+                var old = new FileInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "peripheral-battery-history.json"));
+                string target = HistoryPath(pluginId);
+                if (old.Exists && old.Length <= 10 * 1024 * 1024 && !File.Exists(target))
+                    File.Copy(old.FullName, target);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            { Logger.WarnOnce("battery-history-migrate", "迁移电量历史失败，原文件已保留", ex); }
+        }
+
         private readonly Dictionary<string, AlertState> _alerts = new Dictionary<string, AlertState>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, byte> _clearRequests = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, List<BatteryPoint>> _history;

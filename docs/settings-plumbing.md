@@ -22,20 +22,20 @@ Conventions that hold for all of them:
 - **Re-apply belongs to the owner.** New overlays inherit layout state from the manager;
   only a sampler failure makes the controller replay sampler configuration. Overlay/Explorer
   rebuilds no longer construct a fresh `SystemSampler`.
-- **`WM_APP_SET_METRICS` only when the OVERLAY LAYOUT changes** — i.e. the sampling mask
-  (§2) and the GPU 任务栏显示 content (§4: its row count, and so the width, changes with
-  it). Sampler-only settings take effect on the next tick. A pure rendering change may instead
+- **`WM_APP_SET_METRICS` for layout changes** including sampling (§2), GPU 任务栏显示
+  (§4), item order (§12) and visibility (§18).
+  Sampler-only settings take effect on the next tick. A pure rendering change may instead
   reuse `WM_APP_SNAPSHOT` for an immediate redraw (§13), but must not invoke the layout/re-sample path.
 - Each sampler's calibration/derivation lives at its own code site; this file only
   records the wiring. Field-by-field yaml semantics are in `src/AppSettings.cs`.
 
 ---
 
-## 1. 合并相同程序 — `MergeSamePathProcesses` (null = on)
+## 1. 外观 → 面板 → 合并相同程序 — `MergeSamePathProcesses` (null = on)
 
 | | |
 |---|---|
-| Setter | `TaskbarWindow.SetMergeSamePathProcesses(bool)` |
+| Setter | `App.OnMergeSamePathChanged` → `TaskbarOverlayManager.SetMergeSamePathProcesses` → `SamplingController.SetMergeByPath` |
 | Sampler state | `SystemSampler.SetMergeByPath` (volatile, next tick) |
 | WM_APP | **no** — the overlay layout does not change |
 
@@ -47,19 +47,18 @@ exemption: [`gotchas.md` §26](gotchas.md#26-合并相同程序-merges-before-th
 
 | | |
 |---|---|
-| Setter | `TaskbarWindow.SetMetricSamplingMask(int)` → `SystemSampler.SetEnabledMask` |
+| Setter | `TaskbarOverlayManager.SetMetricSamplingMask(int)` → `SamplingController.SetEnabledMask` |
 | Sampler state | `SystemSampler._enabledMask` (volatile, next tick) |
 | WM_APP | **YES — `WM_APP_SET_METRICS`**: the slot is hidden and the overlay re-lays-out/resizes |
 
 App converts the nullable booleans to/from one int mask (`SamplingMaskOf`). Bit order
-matches the overlay hit slots. At least one metric must stay
-enabled: the settings page restores the last switch when its close is attempted, and a
-hand-edited all-off config falls back to CPU so the runtime mask is never zero. This mask is
-**separate** from `TaskbarWindow._clickDisabledMask` (pinned-window press suppression) —
+matches the overlay hit slots. See §18 for the last-visible-item guard. A hand-edited
+all-off sampling config falls back to CPU. This mask is
+**separate** from `TaskbarWindow._clickDisabledTargets` (pinned-window press suppression) —
 unpinning must never re-enable a sampling-disabled slot. Details, including the re-enable
 baseline priming: [`gotchas.md` §25](gotchas.md#25-per-metric-sampling-switches-use-a-mask-separate-from-the-pinned-window-click-mask).
 
-## 3. 磁盘 / GPU 显示方式 — `DiskDisplay` + `DiskDisplayIndex`, `GpuDisplay` + `GpuDisplayIndex`
+## 3. 磁盘 / GPU 使用率计算方式 — `DiskDisplay` + `DiskDisplayIndex`, `GpuDisplay` + `GpuDisplayIndex`
 
 | | |
 |---|---|
@@ -79,16 +78,15 @@ and the missing-device fallback: [`gotchas.md` §28](gotchas.md#28-磁盘gpu-显
 
 | | |
 |---|---|
-| Setter | `TaskbarWindow.SetGpuTempDisplay(content, tempIndex, fahrenheit)` → `SystemSampler.SetGpuTempConfig(index, fahrenheit)` |
+| Setter | Select GPU in 外观 → 状态栏 → 读数与标签 to edit pending `GpuBarOptions`. `App.ApplyBarDraft` → `TaskbarOverlayManager.SetGpuTempDisplay` → `SamplingController.SetGpuTempConfig`. The preview reads the per-adapter temperatures in the published snapshot. |
 | Sampler state | `SystemSampler` volatile index+unit; the CONTENT is TaskbarWindow layout state (`_gpuTaskbarContent`, read by every `ComputeLayout`) |
-| WM_APP | **YES — `WM_APP_SET_METRICS`**: slot 3's form changes with the content — 温度 swaps the utilization row for a temperature row, 两者 packs BOTH rows as ONE 网络-style two-row block (usage over temperature, the single "GPU" label vertically centred; a dedicated cell, with the horizontal grid padding a trailing hole before it — same width as the old two stacked rows). ResizeForLayout is a no-op when the width didn't move, so the source/unit combo changes reuse the same message harmlessly |
+| WM_APP | `WM_APP_SET_METRICS` recomputes the layout. Usage and temperature can share a single inline row in 半行 mode (§19). |
 
 Temperature itself is already sampled every tick for every adapter (DXCore
 `AdapterTemperatureCelsius`, driver-gated — the detail popup has always shown it); this
 chain only adds the numeric headline (`GpuSample.TempValid/TempCelsius`, always Celsius)
 and the taskbar row. `tempIndex` = -1/`null` picks the HOTTEST adapter (mirroring the
-utilization's 最高利用率 default); a specific "GPU N" that is absent falls back to the max,
-while a present-but-unsupported adapter stays "--". The unit is display-side only —
+utilization default). If the chosen adapter has no reading, the maximum valid reading is used. The unit is display-side only.
 `GpuTempText.Format` is the ONE formatter for the taskbar row and the detail popup's
 per-adapter texts alike. Orthogonal to: `GpuSamplingEnabled` (采样 gates the data, this
 gates the row) and `GpuDisplay` (显示方式 still picks the utilization headline). Layout
@@ -202,10 +200,8 @@ two-line blocks keep the derived pair). The single-column one-line strip keeps i
 16-DIP pitch (already the compact form). The floors of those values are text-fit
 measurements at 13px Segoe UI (the widest row is 内存 + 100% = 57.7 DIP; the widest net
 value a 10-Gbit NIC's "1192.1 MB/s" ≈ 71.3 DIP) — derivation and constants: the compact
-block at the top of `TaskbarWindow`'s layout constants. Settings card (设置 → 外观,
-never gated on 悬浮模式 — it applies to both forms) **and** a checkable right-click
-menu item, both funnelling into `App.OnCompactLayoutChanged` (which also drops the
-transient flyout, like a placement change — its anchor column moved).
+block at the top of `TaskbarWindow`'s layout constants. Settings edits follow §19.
+The right-click shortcut still calls `App.OnCompactLayoutChanged` immediately.
 
 ## 11. 任务栏显示器 — `TaskbarDisplays`
 
@@ -238,17 +234,21 @@ A TaskbarWindow-layout chain shared by the taskbar and floating forms; no sample
 
 | | |
 |---|---|
-| Setter | `App.OnItemOrderChanged` → `TaskbarOverlayManager.SetItemOrder` → `TaskbarWindow.SetItemOrder` |
+| Setter | `App.ApplyBarDraft` → `TaskbarOverlayManager.SetItemOrder` → `TaskbarWindow.SetItemOrder` |
 | Window state | `_itemOrder`, an immutable runtime slot order with a distinct slot for each plugin |
 | WM_APP | **YES — `WM_APP_SET_METRICS`**: drawing, hit-testing, popup anchors and target size all recompute at once |
 
-- **UI:** 设置 → 外观 → 项目顺序 is a drag/drop list plus 恢复默认. It includes sampling-disabled
-  metrics and reports once on a valid drop, not on every mouse move.
-- **Yaml:** built-in names and `plugin:<id>` keys, or null for the default order. Legacy `ItemOrder`
-  expands the old plugin group in place. Newly discovered plugins are appended in catalog order.
+- The preview handles dragging. The picker and 前移 / 后移 also support hidden modules.
+  恢复默认排序 resets only order. The pointer moves the cropped cells, then release commits a single draft reorder.
+- **YAML** uses built-in names, `plugin:<id>` and `item:<plugin-id>:<reading-id>`, or null for default order.
+  Legacy `ItemOrder` and grouped plugin keys expand in place. An item inherits its provider's
+  style until customized. Saved positions survive temporary disconnection. A provider-local
+  reorder preserves other providers' positions. Preview.7 `battery:` keys migrate in memory
+  when the previous battery provider is unambiguous and persist on the next settings save.
+  If a single saved battery profile identifies that provider, this migration also copies
+  the old history file without overwriting existing provider data.
 - **Runtime:** App saves, closes the transient detail popup and broadcasts to every current overlay;
-  `ConfigureWindow` gives rebuilt/new overlays the same order. 网络 and GPU 两者 remain atomic two-row
-  items in every orientation (geometry: architecture's overlay-layout section).
+  `ConfigureWindow` gives rebuilt/new overlays the same order. See §19 for packing.
 
 ## 13. 显示分割线 — `ShowSeparators` (null = on)
 
@@ -257,7 +257,7 @@ floating widget; no sampler state and no geometry change.
 
 | | |
 |---|---|
-| Setter | `App.OnShowSeparatorsChanged` → `TaskbarOverlayManager.SetShowSeparators` → `TaskbarWindow.SetShowSeparators` |
+| Setter | `App.ApplyBarDraft` → `TaskbarOverlayManager.SetShowSeparators` → `TaskbarWindow.SetShowSeparators` |
 | Window state | `_showSeparators` (volatile, default true) |
 | WM_APP | **`WM_APP_SNAPSHOT`** — reuses the existing redraw path immediately; no resize or re-sample |
 
@@ -268,7 +268,10 @@ geometry log includes `分割线=True/False`.
 
 ## 14. 插件 — `Plugins`
 
-设置 → 插件 updates the saved enabled state and optional input file for each plugin ID.
+设置 → 模块 lists all installed plugin cards after the five built-ins. Each
+`InstalledPluginCard` owns its enable switch, panel and input controls. The repository
+is requested only when explicitly opened or refreshed. Catalog reloads preserve the
+expanded cards by plugin ID.
 App resolves the current catalog to an activation list. SamplingController reapplies that list
 on rebuild. Disabling a plugin cancels its pending request. The retired `pluginDisplayEnabled`
 key is ignored when loading old settings.
@@ -278,13 +281,13 @@ in that plugin's `hiddenRows` list. The next sampling tick reapplies the prefere
 current readings without waiting for another plugin process. The taskbar and floating widget use
 the visible rows to calculate layout. Details retain every reading.
 
-外设电量 also saves `rowOrder` and `battery` under its plugin ID. The latter holds the poll interval,
+Each provider declaring `batteryPanel` also saves `rowOrder` and `battery` under its plugin ID. The latter holds the poll interval,
 history, level bar, `taskbarStyle`, reminder switches and device preferences. The taskbar and floating
 widget read the style from the shared snapshot. Ring-only horizontal groups and ring rows in the
 two-line side strip use a smaller pitch. Drawing and hit testing share that layout.
 Manual refresh advances a runtime
 counter, making the same poll due after any in-flight request. The battery worker stores up to 30
-days of fresh samples in `peripheral-battery-history.json` next to the host. Turning history off
+days of fresh samples in `battery-history.<plugin-id>.json` next to the host. Turning history off
 pauses recording and hides the chart. Existing samples remain available when it is re-enabled.
 The panel lists recorded devices after the currently detected devices, with their last reading time.
 Taskbar layout and reminders continue to use the device reports from the collector.
@@ -305,13 +308,68 @@ in DIPs. Defaults are omitted from YAML. App applies both settings to open detai
 and passes them to new windows. Opacity slider writes share the existing appearance debounce.
 Width follows the configured preset and is limited by the anchor monitor's work area.
 
-## 17. 单项居中 — `CenterSingleRows` (null = on)
+## 17. 单项居中
 
-**设置 → 外观** saves `centerSingleRows: false` when disabled. The overlay manager applies the
-setting to every current and newly created overlay. In horizontal layouts (embedded and floating),
-an unpaired row uses the full cell for drawing, highlighting and hit-testing. The rule uses layout
-occupancy for both built-in metrics and plugin rows. Paired rows, two-row blocks and vertical
-layouts use their usual rectangles. Group widths are independent of this setting.
+Horizontal and floating layouts center each unpaired row in the full cell for rendering
+and hit testing. Legacy `centerSingleRows` is ignored and cleared on status bar apply.
+
+## 18. 指标显示 — `MetricDisplay` (null = original labels and visibility)
+
+设置 → 模块 owns the sampling switches (§2) and sampler options.
+Only 外观 → 状态栏 edits visibility and labels. `SettingsWindow.MetricDisplay.cs` replaces
+the selected entry in the draft using the stable keys in §12.
+`App.ApplyBarDraft` saves overrides and broadcasts them through
+`TaskbarOverlayManager.SetMetricDisplay`. New overlays receive the current preferences too.
+Label edits redraw through `WM_APP_SNAPSHOT`. A visibility change that affects a sampled
+slot triggers `WM_APP_SET_METRICS`. Only the intersection of display and sampling masks
+participates in built-in layout and hit testing. Hiding preserves the sampler and pinned
+panels. The last visible sampled item keeps both switches locked so the menu stays
+reachable. If saved preferences conflict, the first sampled metric becomes visible.
+
+## 19. 外观 → 状态栏 — `BarDraft` and `Modules`
+
+The appearance editor owns the controls in §18. Its module picker
+and preview share §12's order, including hidden and inactive entries. Per-module
+`modules` overrides use the same stable keys. App resolves keys to runtime slots on
+catalog changes and broadcasts an immutable `ModuleLayout` through the overlay manager.
+Each module may override the font family, label size, value size and icon size.
+CPU, RAM, disk and GPU utilization also support an icon ring, optionally with a value.
+GPU temperature alone always remains numeric.
+
+排列与列宽, 读数与标签, 字体与图标 and 整体设置 share one preview, module picker and
+draft. Switching sections changes only the visible controls and scroll position.
+The editor retains its baseline across page changes and reconciles pending order with
+catalog refreshes. Apply saves the whole draft on a copy of AppSettings before publishing
+to live overlays. Failure keeps the draft and the previous running state. Cancel restores
+the baseline. Closing drops pending edits. Sampling switches, plugin installation and
+the separate placement, floating, panel and theme controls retain their own lifecycles.
+
+Horizontal and floating layouts use Solo (single) and Half. Two adjacent visible half
+modules share one visible column. `columns` is keyed by one-based horizontal position.
+A single width (zero for auto) and trailing gap apply to that position after packing.
+Rows still supply content fit constraints. The last gap is ignored until a column follows it.
+Reordering or hiding modules leaves column preferences in place. Resetting a module does
+not reset a column. Preview.9 row widths and gaps are folded using the old packing rule
+when opening the editor. Apply writes the column map and retires the old module fields.
+The column picker uses the actual packed preview, including plugin item slots.
+The slider's left stop is the current content floor. 自动列宽 clears only the width.
+Changing the gap preserves even a width temporarily below the floor. MetricSizing measures
+labels and reference readings at draft/apply time. Horizontal preview and overlay share
+these scalar measurements so live samples never change the column width. A two-value
+GPU reserves the larger reading when stacked and both readings plus the separator when paired.
+`MeasureGroups` also fixes one horizontal text inset per column. Both rows use the
+smaller available inset, keeping label and reading edges aligned as the column narrows.
+The font list loads system families on first open. Each name uses its own typeface
+in the list and selection box. Search and sorting use the displayed Chinese name when
+available. Drafts, DirectWrite and YAML retain the family source name. Hover publishes a temporary draft
+and closing the list restores the selected font. Neither operation writes live settings.
+For plugins, `iconSize` controls the outer icon or ring, bounded by the available row height.
+Changing rows or editing a different font property preserves the original size preference.
+Legacy Stack and Side resolve into pairs of
+Half or Solo before a reorder. Network and dual GPU default to Solo, other modules to Half.
+Side-docked taskbars retain their thickness-driven layout. Plugin display overrides
+affect only the rows already supplied by the plugin. Icon sources are validated on
+the UI thread and shared as frozen paths or plain text. See architecture.md for preview ownership.
 
 ## Not in settings.yaml at all
 

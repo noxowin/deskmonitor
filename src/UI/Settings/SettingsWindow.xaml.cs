@@ -15,29 +15,9 @@ using iNKORE.UI.WPF.Modern.Helpers;
 namespace deskmonitor
 {
     /// <summary>
-    /// The settings window — a WinUI-look shell (iNKORE modern window style + Mica)
-    /// whose left pane is an iNKORE NavigationView, one item per 类别 (Win11 Settings
-    /// style; PaneDisplayMode Auto — labeled ≥1008 DIP, icon-compact 641–1007, minimal
-    /// sidebar button below): 通用 (开机自启动 / 采样间隔), 外观 (主题 / 靠左显示 — an
-    /// expander whose item is 靠左位置, or a plain card where that item does not exist,
-    /// i.e. on the classical Win10 taskbar — plus 紧凑模式, 显示分割线, 项目顺序 (the shared
-    /// taskbar/floating drag-to-reorder list), and 悬浮模式 with its five sub-cards), 采样项目 (one expander per metric, the toggle in
-    /// its content area enabling/disabling that metric's sampling; 磁盘's and GPU's
-    /// expanders also hold 显示方式 + the specific-device picker, GPU's additionally the
-    /// 任务栏显示 (使用率/温度/两者) trio with 温度来源 and 温度单位, 网络's the 适配器
-    /// picker, the 公网 IP lookup switch and the Clash/Mihomo integration (switch +
-    /// endpoint + 测试连接); plus the section-wide 合并相同程序 card); 插件 hosts the
-    /// plugin manager as an inline page; 关于 lives at the
-    /// pane's bottom-left (FooterMenuItems) and is NOT a card page — a centred hero
-    /// (logo/name/version pill), the app's own live CPU waveform (push-fed by
-    /// <see cref="RefreshAbout"/> off App's SnapshotChanged pump — no timer here), two
-    /// plain link buttons and the copyright line. <see cref="NavView_SelectionChanged"/>
-    /// switches the existing pages by visibility, preserving each page's scroll
-    /// position and the plugin list selection.
-    /// Opened from the taskbar overlay's right-click menu (App keeps at most one
-    /// instance). Every card is live: initial values + change callbacks arrive via the
-    /// ctor (App owns settings.yaml, the scheduled task, the app theme and the taskbar
-    /// overlay).
+    /// App owns the single settings window. Navigation keeps the pages alive.
+    /// The status bar editor and built-in label controls share a draft. Only
+    /// Apply publishes it. Sampling and plugin lifecycle controls remain live.
     /// </summary>
     public partial class SettingsWindow : Window
     {
@@ -49,15 +29,9 @@ namespace deskmonitor
         private readonly Action<int> _detailWidthChanged;
         private readonly Func<Window, System.Threading.Tasks.Task> _checkUpdate;
         private readonly Action<bool> _updateCheckChanged;
-        private readonly Action<bool> _compactChanged;        // 紧凑模式 (the item pitch)
-        private readonly Action<bool> _showSeparatorsChanged; // 显示分割线 (taskbar + floating)
-        private readonly Action<bool> _centerSingleRowsChanged;
-        private readonly Action<IReadOnlyList<int>> _itemOrderChanged;
         private IReadOnlyList<int> _defaultItemOrder;
         private IReadOnlyDictionary<int, string> _pluginNames;
         private readonly List<MetricOrderItem> _itemOrderItems = new List<MetricOrderItem>();
-        private MetricOrderItem _dragItem;
-        private Point _dragStart;
         private readonly Action<bool> _floatingChanged;       // 悬浮模式 (the whole form flips)
         private readonly Action<bool> _floatingTopmostChanged; // 悬浮模式 → 置顶显示
         private readonly Action<bool> _floatingOutOfBoundsChanged; // 悬浮模式 → 允许超出屏幕边界
@@ -70,7 +44,6 @@ namespace deskmonitor
         private readonly Action<bool> _mergeSamePathChanged;  // 合并相同程序
         private readonly Action<int, int> _diskDisplayChanged; // (mode 0=平均 1=最高 2=特定, PhysicalDrive index)
         private readonly Action<int, int> _gpuDisplayChanged;  // (mode 0=平均 1=最高 2=特定, "GPU N" number)
-        private readonly Action<int, int, bool> _gpuTaskbarContentChanged; // (content 0=使用率 1=温度 2=两者, 温度来源 -1=最高, 华氏度)
         private readonly Action<string, string> _netAdapterChanged; // (adapter Id or "" = 自动, display name)
         private readonly Action<bool> _publicIpLookupChanged;       // 公网 IP lookup
         private readonly Action<bool, string, string> _clashApiChanged; // (enabled, controller address or "" = default, API secret)
@@ -101,15 +74,8 @@ namespace deskmonitor
         /// failure App calls <see cref="SyncAutoStart"/> to snap the toggle back.</param>
         /// <param name="themeIndex">0=跟随系统 (yaml null) 1=浅色 2=深色.</param>
         /// <param name="compactLayout">Current 紧凑模式 state (yaml null = the off default).</param>
-        /// <param name="compactLayoutChanged">Reported with the requested on/off — applied
-        /// live (the overlay re-lays out and resizes at once; both forms follow).</param>
         /// <param name="showSeparators">Current 显示分割线 state (yaml null = the on default).</param>
-        /// <param name="showSeparatorsChanged">Reported with the requested on/off — redraws
-        /// both overlay forms without changing their layout.</param>
-        /// <param name="centerSingleRows">Current 单项居中 state (yaml null = on).</param>
-        /// <param name="centerSingleRowsChanged">Updates drawing and hit targets for single rows.</param>
         /// <param name="itemOrder">Current slot order, shared by the taskbar and floating forms.</param>
-        /// <param name="itemOrderChanged">Reported once after a drag is dropped or the order is reset.</param>
         /// <param name="floatingMode">Current 悬浮模式 state (yaml null = the off default).</param>
         /// <param name="floatingChanged">Reported with the requested on/off — App rebuilds the
         /// overlay window in its other form (taskbar child ⟷ desktop widget).</param>
@@ -157,8 +123,6 @@ namespace deskmonitor
         /// <param name="pickedGpuTempIndex">The 温度来源 pick: -1 = 最高温度 (yaml null,
         /// the default), ≥0 = that "GPU N" number.</param>
         /// <param name="gpuTempUnitIndex">0=摄氏度 (yaml null, the default) 1=华氏度.</param>
-        /// <param name="gpuTaskbarContentChanged">Reported with (contentIndex, 温度来源
-        /// pick, 华氏度) on every 任务栏显示 / 温度来源 / 温度单位 change.</param>
         /// <param name="netAdapterId">The pinned adapter's NetworkInterface.Id (GUID);
         /// null/empty = 自动.</param>
         /// <param name="netAdapterName">The pinned adapter's display name, for the
@@ -194,11 +158,9 @@ namespace deskmonitor
             bool autoStartOn, Action<bool> autoStartChanged,
             int themeIndex, Action<int> themeChanged, string accent, Action<string> accentChanged,
             int detailOpacity, Action<int> detailOpacityChanged, int detailWidth, Action<int> detailWidthChanged,
-            bool compactLayout, Action<bool> compactLayoutChanged,
-            bool showSeparators, Action<bool> showSeparatorsChanged,
-            bool centerSingleRows, Action<bool> centerSingleRowsChanged,
+            bool compactLayout, bool showSeparators,
             IReadOnlyList<int> itemOrder, IReadOnlyList<int> defaultItemOrder,
-            IReadOnlyDictionary<int, string> pluginNames, Action<IReadOnlyList<int>> itemOrderChanged,
+            IReadOnlyDictionary<int, string> pluginNames,
             bool floatingMode, Action<bool> floatingChanged,
             bool floatingTopmost, Action<bool> floatingTopmostChanged,
             bool floatingAllowOutOfBounds, Action<bool> floatingAllowOutOfBoundsChanged,
@@ -214,7 +176,6 @@ namespace deskmonitor
             int gpuDisplayIndex, int pickedGpuIndex, IReadOnlyList<GpuInfo> gpus,
             Action<int, int> gpuDisplayChanged,
             int gpuContentIndex, int pickedGpuTempIndex, int gpuTempUnitIndex,
-            Action<int, int, bool> gpuTaskbarContentChanged,
             string netAdapterId, string netAdapterName,
             IReadOnlyList<(string Id, string Label)> adapters,
             Action<string, string> netAdapterChanged,
@@ -225,6 +186,7 @@ namespace deskmonitor
             Func<SystemSnapshot> snapshotProvider)
         {
             InitializeComponent();
+            PivotNavButtonFix.Apply(AppearancePage);
             _placementChanged = placementChanged;
             _displaySelectionChanged = displaySelectionChanged;
             _autoStartChanged = autoStartChanged;
@@ -234,10 +196,6 @@ namespace deskmonitor
             _checkUpdate = checkUpdate;
             _updateCheckChanged = updateCheckChanged;
             UpdateCheckSwitch.IsOn = updateCheckOn;
-            _compactChanged = compactLayoutChanged;
-            _showSeparatorsChanged = showSeparatorsChanged;
-            _centerSingleRowsChanged = centerSingleRowsChanged;
-            _itemOrderChanged = itemOrderChanged;
             _floatingChanged = floatingChanged;
             _floatingTopmostChanged = floatingTopmostChanged;
             _floatingOutOfBoundsChanged = floatingAllowOutOfBoundsChanged;
@@ -251,7 +209,6 @@ namespace deskmonitor
             _mergeSamePathChanged = mergeSamePathChanged;
             _diskDisplayChanged = diskDisplayChanged;
             _gpuDisplayChanged = gpuDisplayChanged;
-            _gpuTaskbarContentChanged = gpuTaskbarContentChanged;
             _netAdapterChanged = netAdapterChanged;
             _publicIpLookupChanged = publicIpLookupChanged;
             _clashApiChanged = clashApiChanged;
@@ -290,7 +247,6 @@ namespace deskmonitor
                 : detailWidth == DetailWindow.WidePanelWidth ? 1 : 0;
             CompactSwitch.IsOn = compactLayout;
             ShowSeparatorsSwitch.IsOn = showSeparators;
-            CenterSingleRowsSwitch.IsOn = centerSingleRows;
             UpdateItemOrder(itemOrder, defaultItemOrder, pluginNames);
             FloatingSwitch.IsOn = floatingMode;
             FloatingTopmostSwitch.IsOn = floatingTopmost;
@@ -335,8 +291,6 @@ namespace deskmonitor
             GpuContentCombo.SelectedIndex = gpuContentIndex < 0 || gpuContentIndex > 2 ? 0 : gpuContentIndex;
             PopulateGpuTempPicker(gpus, pickedGpuTempIndex);
             GpuTempUnitCombo.SelectedIndex = gpuTempUnitIndex == 1 ? 1 : 0;
-            GpuTempPickCombo.IsEnabled = GpuContentCombo.SelectedIndex != 0;
-            GpuTempUnitCombo.IsEnabled = GpuContentCombo.SelectedIndex != 0;
             PopulateNetAdapterPicker(adapters, netAdapterId, netAdapterName);
             PublicIpSwitch.IsOn = publicIpLookupOn;
             ClashSwitch.IsOn = clashEnabled;
@@ -352,36 +306,24 @@ namespace deskmonitor
         {
             _defaultItemOrder = defaults;
             _pluginNames = pluginNames;
+            if (_baseline != null)
+            {
+                var editedOrder = CurrentItemOrder();
+                bool reordered = !editedOrder.SequenceEqual(_baseline.Order);
+                _baseline = new BarDraft(_baseline.Display, _baseline.Options, order.ToArray(), _keyFor,
+                    _baseline.Compact, _baseline.Separators, _baseline.Gpu, _baseline.Columns);
+                if (reordered) order = BarDraft.Reconcile(editedOrder, defaults);
+            }
             PopulateItemOrder(order);
+            RefreshDraft();
         }
 
         private void PopulateItemOrder(IReadOnlyList<int> order)
         {
             _itemOrderItems.Clear();
-            var cards = new List<object>();
             foreach (int slot in order)
-            {
-                var item = new MetricOrderItem { Slot = slot, Name = ItemOrderName(slot) };
-                _itemOrderItems.Add(item);
-                var handle = new FontIcon { Icon = FluentSystemIcons.ReOrderDotsVertical_20_Regular, FontSize = 16 };
-                TouchDragScrollViewer.SetTouchDragExcluded(handle, true);
-                var card = new SettingsCard
-                {
-                    Header = item.Name,
-                    HeaderIcon = handle,
-                    DataContext = item,
-                    AllowDrop = true,
-                    Cursor = Cursors.Hand,
-                };
-                card.PreviewMouseLeftButtonDown += ItemOrderCard_PreviewMouseLeftButtonDown;
-                card.PreviewMouseMove += ItemOrderCard_PreviewMouseMove;
-                card.DragEnter += ItemOrderCard_DragEnter;
-                card.DragOver += ItemOrderCard_DragOver;
-                card.Drop += ItemOrderCard_Drop;
-                cards.Add(card);
-            }
-            // SettingsExpander's ItemsRepeater observes replacement, not mutations of the old list.
-            ItemOrderExpander.Items = cards;
+                _itemOrderItems.Add(new MetricOrderItem { Slot = slot, Name = ItemOrderName(slot) });
+            RefreshModuleChoices();
         }
 
         private string ItemOrderName(int slot)
@@ -404,80 +346,13 @@ namespace deskmonitor
             return order;
         }
 
-        private void ReportItemOrder() => _itemOrderChanged?.Invoke(CurrentItemOrder());
-
         private void ResetItemOrder_Click(object sender, RoutedEventArgs e)
         {
+            MigratePairs();
             PopulateItemOrder(_defaultItemOrder);
-            ReportItemOrder();
+            RefreshDraft();
         }
 
-        private static SettingsCard ItemOrderCardFrom(DependencyObject source)
-        {
-            while (source != null)
-            {
-                if (source is SettingsCard card) return card;
-                source = VisualTreeHelper.GetParent(source);
-            }
-            return null;
-        }
-
-        private static bool IsItemOrderTouchHandle(DependencyObject source)
-        {
-            while (source != null && !(source is SettingsCard))
-            {
-                if (TouchDragScrollViewer.GetTouchDragExcluded(source)) return true;
-                source = VisualTreeHelper.GetParent(source);
-            }
-            return false;
-        }
-
-        private void ItemOrderCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            var source = e.OriginalSource as DependencyObject;
-            _dragItem = e.StylusDevice != null && !IsItemOrderTouchHandle(source)
-                ? null
-                : ItemOrderCardFrom(source)?.DataContext as MetricOrderItem;
-            _dragStart = e.GetPosition(ItemOrderExpander);
-        }
-
-        private void ItemOrderCard_PreviewMouseMove(object sender, MouseEventArgs e)
-        {
-            if (_dragItem == null) return;
-            if (e.LeftButton != MouseButtonState.Pressed) { _dragItem = null; return; }
-            Vector delta = e.GetPosition(ItemOrderExpander) - _dragStart;
-            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
-                && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-            var data = new DataObject(typeof(MetricOrderItem), _dragItem);
-            try { DragDrop.DoDragDrop(ItemOrderExpander, data, DragDropEffects.Move); }
-            finally { _dragItem = null; }
-        }
-
-        private void ItemOrderCard_DragEnter(object sender, DragEventArgs e)
-            => ItemOrderCard_DragOver(sender, e);
-
-        private void ItemOrderCard_DragOver(object sender, DragEventArgs e)
-        {
-            bool reorder = e.Data.GetDataPresent(typeof(MetricOrderItem));
-            e.Effects = reorder ? DragDropEffects.Move : DragDropEffects.None;
-            e.Handled = true;
-        }
-
-        private void ItemOrderCard_Drop(object sender, DragEventArgs e)
-        {
-            var source = e.Data.GetData(typeof(MetricOrderItem)) as MetricOrderItem;
-            var target = ItemOrderCardFrom(e.OriginalSource as DependencyObject)?.DataContext as MetricOrderItem;
-            if (source == null || target == null || ReferenceEquals(source, target)) return;
-            int oldIndex = _itemOrderItems.IndexOf(source);
-            int newIndex = _itemOrderItems.IndexOf(target);
-            if (oldIndex < 0 || newIndex < 0 || oldIndex == newIndex) return;
-            _itemOrderItems.RemoveAt(oldIndex);
-            _itemOrderItems.Insert(newIndex, source);
-            int[] order = CurrentItemOrder();
-            PopulateItemOrder(order);
-            _itemOrderChanged?.Invoke(order);
-            e.Handled = true;
-        }
 
         private void PopulateDisplayPicker(IReadOnlyList<TaskbarDisplayInfo> displays,
             IReadOnlyList<TaskbarDisplaySelection> selectedDisplays)
@@ -788,24 +663,22 @@ namespace deskmonitor
             _loaded = false;
             CompactSwitch.IsOn = on;
             _loaded = true;
+            if (_baseline == null) return;
+            _baseline = new BarDraft(_baseline.Display, _baseline.Options, _baseline.Order,
+                _keyFor, on, _baseline.Separators, _baseline.Gpu, _baseline.Columns);
+            RefreshDraft();
         }
 
         private void CompactSwitch_Toggled(object sender, RoutedEventArgs e)
         {
             if (!_loaded) return;
-            _compactChanged?.Invoke(CompactSwitch.IsOn);
+            RefreshDraft();
         }
 
         private void ShowSeparatorsSwitch_Toggled(object sender, RoutedEventArgs e)
         {
             if (!_loaded) return;
-            _showSeparatorsChanged?.Invoke(ShowSeparatorsSwitch.IsOn);
-        }
-
-        private void CenterSingleRowsSwitch_Toggled(object sender, RoutedEventArgs e)
-        {
-            if (!_loaded) return;
-            _centerSingleRowsChanged?.Invoke(CenterSingleRowsSwitch.IsOn);
+            RefreshDraft();
         }
 
         private void OnLeftSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -925,8 +798,7 @@ namespace deskmonitor
             if (!_loaded) return;
             if (sender is ToggleSwitch sw && int.TryParse(sw.Tag as string, out int slot))
             {
-                if (!sw.IsOn && !CpuSwitch.IsOn && !RamSwitch.IsOn && !DiskSwitch.IsOn
-                    && !GpuSwitch.IsOn && !NetSwitch.IsOn)
+                if (_metricDisplay.VisibleMask(CurrentSamplingMask()) == 0 || _baseline?.Display.VisibleMask(CurrentSamplingMask()) == 0)
                 {
                     _loaded = false;
                     sw.IsOn = true;
@@ -934,6 +806,8 @@ namespace deskmonitor
                     return;
                 }
                 _samplingChanged?.Invoke(slot, sw.IsOn);
+                RefreshDraft();
+                RefreshMetricDisplay();
             }
         }
 
@@ -977,37 +851,11 @@ namespace deskmonitor
             _gpuDisplayChanged?.Invoke(2, PickedGpuIndex());
         }
 
-        // GPU → 任务栏显示 combo: 0=使用率（默认） 1=温度 2=使用率 + 温度 — 温度 replaces
-        // the utilization row, 两者 packs BOTH rows. The two temperature sub-cards below are
-        // enabled only while a temperature shows (index != 0).
         private void GpuContentCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!_loaded) return;
-            bool tempShows = GpuContentCombo.SelectedIndex != 0;
-            GpuTempPickCombo.IsEnabled = tempShows;
-            GpuTempUnitCombo.IsEnabled = tempShows;
-            _gpuTaskbarContentChanged?.Invoke(GpuContentCombo.SelectedIndex, PickedGpuTempIndex(),
-                GpuTempUnitCombo.SelectedIndex == 1);
-        }
-
-        // GPU → 温度来源 combo: the "-1"-tagged first item is 最高温度; every other item's
-        // Tag is the "GPU N" number. Re-picking only matters while a temperature shows.
-        private void GpuTempPickCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!_loaded) return;
-            if (GpuContentCombo.SelectedIndex == 0) return;
-            _gpuTaskbarContentChanged?.Invoke(GpuContentCombo.SelectedIndex, PickedGpuTempIndex(),
-                GpuTempUnitCombo.SelectedIndex == 1);
-        }
-
-        // GPU → 温度单位 combo: 0=摄氏度（默认） 1=华氏度 — applies to the taskbar row AND
-        // the detail popup's temperatures. Only matters while a temperature shows.
-        private void GpuTempUnitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!_loaded) return;
-            if (GpuContentCombo.SelectedIndex == 0) return;
-            _gpuTaskbarContentChanged?.Invoke(GpuContentCombo.SelectedIndex, PickedGpuTempIndex(),
-                GpuTempUnitCombo.SelectedIndex == 1);
+            if (!_loaded || _restoring) return;
+            UpdateEditorOptions();
+            RefreshDraft();
         }
 
         // 网络 → 适配器 combo: the ""-tagged first item is 自动; every other item's Tag is
@@ -1097,8 +945,7 @@ namespace deskmonitor
             object item = args.SelectedItem;
             GeneralPage.Visibility = item == NavGeneral ? Visibility.Visible : Visibility.Collapsed;
             AppearancePage.Visibility = item == NavAppearance ? Visibility.Visible : Visibility.Collapsed;
-            SamplingPage.Visibility = item == NavSampling ? Visibility.Visible : Visibility.Collapsed;
-            PluginsPage.Visibility = item == NavPlugins ? Visibility.Visible : Visibility.Collapsed;
+            ModulesPage.Visibility = item == NavModules ? Visibility.Visible : Visibility.Collapsed;
             AboutPage.Visibility = item == NavAbout ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -1106,8 +953,8 @@ namespace deskmonitor
 
         internal void RefreshTheme()
         {
-            _pluginManager.ApplyTheme();
             AccentPicker.ApplyTheme();
+            PivotNavButtonFix.Reapply(AppearancePage);
         }
 
         internal void RefreshPluginStatus(PluginSnapshot snapshot) => _pluginManager.RefreshStatus(snapshot);

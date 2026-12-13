@@ -8,10 +8,10 @@ namespace deskmonitor
 {
     internal sealed class BatteryPanelActions
     {
-        public Action Refresh { get; set; }
-        public Action<string[]> Reorder { get; set; }
-        public Action<string, BatteryDevicePreference> SetDevice { get; set; }
-        public Action<string> ClearHistory { get; set; }
+        public Action<string> Refresh { get; set; }
+        public Action<string, string[]> Reorder { get; set; }
+        public Action<string, string, BatteryDevicePreference> SetDevice { get; set; }
+        public Action<string, string> ClearHistory { get; set; }
     }
 
     public partial class PeripheralBatteryView : UserControl
@@ -193,16 +193,16 @@ namespace deskmonitor
 
         private void ClearHistory_Click(object sender, RoutedEventArgs e)
         {
-            if (!(Devices.SelectedItem is PluginRow row) || row.Id.Length == 0) return;
+            if (_section == null || !(Devices.SelectedItem is PluginRow row) || row.Id.Length == 0) return;
             _confirmClear = !_confirmClear;
             ClearHistoryButton.Content = _confirmClear ? "确认清除" : "清除历史";
-            if (!_confirmClear) _actions?.ClearHistory?.Invoke(row.Id);
+            if (!_confirmClear) _actions?.ClearHistory?.Invoke(_section.Id, row.Id);
         }
 
         private void SaveDevice_Click(object sender, RoutedEventArgs e)
         {
-            if (!(Devices.SelectedItem is PluginRow row) || row.Id.Length == 0) return;
-            _actions?.SetDevice?.Invoke(row.Id, new BatteryDevicePreference
+            if (_section == null || !(Devices.SelectedItem is PluginRow row) || row.Id.Length == 0) return;
+            _actions?.SetDevice?.Invoke(_section.Id, row.Id, new BatteryDevicePreference
             {
                 Alias = PluginRow.SingleLine(AliasBox.Text, 60),
                 LowThreshold = int.TryParse(DeviceThreshold.SelectedValue as string, out int threshold) ? threshold : 0,
@@ -223,9 +223,9 @@ namespace deskmonitor
             if (index < 0 || index >= order.Length || next < 0 || next >= order.Length
                 || order[index].Length == 0 || order[next].Length == 0) return;
             (order[index], order[next]) = (order[next], order[index]);
-            _actions?.Reorder?.Invoke(order.Where(id => id.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            _actions?.Reorder?.Invoke(_section.Id, order.Where(id => id.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         }
 
-        private void Refresh_Click(object sender, RoutedEventArgs e) => _actions?.Refresh?.Invoke();
+        private void Refresh_Click(object sender, RoutedEventArgs e) { if (_section != null) _actions?.Refresh?.Invoke(_section.Id); }
     }
 }

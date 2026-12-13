@@ -12,11 +12,12 @@ namespace deskmonitor
 
         public PluginReadingsView() => InitializeComponent();
 
-        internal bool Refresh(PluginSection section)
+        internal bool Refresh(PluginSection section, string itemId = null)
         {
             if (ReferenceEquals(section, _section)) return false;
             _section = section;
-            Readings.ItemsSource = section?.Rows.Select(row => new DisplayReading(row, section.IsShown(row)));
+            Readings.ItemsSource = section?.Rows.Where(row => itemId == null || StringComparer.OrdinalIgnoreCase.Equals(row.Id, itemId))
+                .Select(row => new DisplayReading(row, section.IsShown(row)));
             return true;
         }
 

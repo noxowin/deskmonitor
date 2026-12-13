@@ -19,6 +19,8 @@ namespace deskmonitor
         }
 
         public string Key { get; }
+        internal static PluginSymbol FromOutline(string key, PathGeometry frozen) =>
+            new PluginSymbol(key, new[] { new Layer(frozen, frozen, 1d) });
         public System.Collections.Generic.IReadOnlyList<Layer> Layers { get; }
 
         public static Geometry ParseShape(string path) => string.IsNullOrEmpty(path) ? null

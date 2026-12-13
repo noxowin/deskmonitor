@@ -383,9 +383,9 @@ time (NetSampler does; CPU/GPU/disk already divide by real deltas — never assu
 
 *`src/UI/TaskbarWindow.cs`, `src/Sampling/SystemSampler.cs`*
 
-`TaskbarWindow._samplingEnabledMask` (bit per hit slot, `SystemSampler.Mask*`) vs
-`_clickDisabledMask`: unpinning a window must never re-enable a sampling-disabled slot's
-press.
+`TaskbarWindow.VisibleMetricMask` gates layout and activation for built-in slots
+(settings-plumbing §18). Removing a pinned target from `_clickDisabledTargets` must
+never make a hidden or sampling-disabled slot clickable.
 
 A toggle pushes the mask ONCE to SamplingController and broadcasts each overlay's local mask
 (the manager replays it to fresh entries). Every overlay re-lays-out/resizes over

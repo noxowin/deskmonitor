@@ -75,7 +75,7 @@ namespace deskmonitor
         public NetInfo NetInfo;
 
         // Disk (per-physical-disk, Task Manager style — IOCTL_DISK_PERFORMANCE deltas).
-        // The headline percent is per the 显示方式 setting (设置 → 采样 → 磁盘): the MEAN
+        // The headline percent is per the 显示方式 setting (设置 → 模块 → 磁盘): the MEAN
         // or MAX of per-disk utilization, or one specific disk's. The per-disk DiskInfo
         // objects are long-lived (updated in place each tick, INotifyPropertyChanged) so
         // the detail view's tabs bind once and keep their selection.
@@ -158,7 +158,7 @@ namespace deskmonitor
         public void SetPlugins(PluginActivation[] plugins) => _pluginConfiguration = plugins;
         internal PluginSnapshot RefreshTransfers() => _plugins.RefreshTransfers();
 
-        // ---- per-metric sampling switches (设置 → 采样) ----
+        // ---- per-metric sampling switches (设置 → 模块) ----
         // One bit per metric, in overlay hit-slot order (CPU/内存/磁盘/GPU/网络/插件 — the same
         // order TaskbarWindow uses, so its mask maps 1:1). A cleared bit skips that metric's
         // samplers entirely: the snapshot keeps its field-initializer defaults and the
@@ -183,7 +183,7 @@ namespace deskmonitor
         /// has to reconstruct the sampler after a failure.</summary>
         public void SetEnabledMask(int mask) => _enabledMask = mask;
 
-        // 设置 → 采样项目 → 合并相同程序 — same volatile single-writer contract as
+        // 设置 → 外观 → 面板 → 合并相同程序 — same volatile single-writer contract as
         // _enabledMask (written via TaskbarWindow.SetMergeSamePathProcesses). Read each
         // tick and handed to the per-process samplers, which merge same-exe-path rows
         // into one (ProcessListMerger) before their top-N cut.
@@ -194,7 +194,7 @@ namespace deskmonitor
         /// fresh sampler, same as <see cref="SetEnabledMask"/>.</summary>
         public void SetMergeByPath(bool on) => _mergeByPath = on;
 
-        // 设置 → 采样项目 → 磁盘 → 显示方式 — same volatile single-writer contract as
+        // 设置 → 模块 → 磁盘 → 使用率计算方式 — same volatile single-writer contract as
         // _mergeByPath (written via TaskbarWindow.SetDiskDisplay). Read each tick and
         // handed to DiskSampler, which derives the headline (mean / max / the specific
         // disk's utilization) from the per-disk values it queries regardless.
@@ -210,7 +210,7 @@ namespace deskmonitor
             _diskDisplayIndex = index;
         }
 
-        // 设置 → 采样项目 → GPU → 显示方式 — same volatile single-writer contract as the
+        // 设置 → 模块 → GPU → 使用率计算方式 — same volatile single-writer contract as the
         // disk one above. The GPU default is Max (Task Manager's sidebar rule), unlike
         // the disk's Average.
         private volatile int _gpuDisplayMode = (int)MetricDisplayMode.Max;
@@ -225,7 +225,7 @@ namespace deskmonitor
             _gpuDisplayIndex = index;
         }
 
-        // 设置 → 采样项目 → GPU → 任务栏显示（温度部分） — the 温度来源 pick and the 温度单位
+        // 设置 → 外观 → 状态栏 → GPU → 任务栏显示（温度部分） — the 温度来源 pick and the 温度单位
         // for the taskbar temperature row (GpuSampler also formats the detail popup's
         // per-adapter texts with the unit). Same volatile single-writer contract as the
         // 显示方式 pair above; the CONTENT (使用率/温度/两者) is layout, so it lives on
@@ -244,7 +244,7 @@ namespace deskmonitor
             _gpu.SetTempUnit(fahrenheit);
         }
 
-        // 设置 → 采样项目 → 网络 → 适配器 — same volatile single-writer contract as the
+        // 设置 → 模块 → 网络 → 适配器 — same volatile single-writer contract as the
         // disk one above. null = 自动 (NetSampler's max-traffic pick).
         private volatile string _netAdapterId;
 
@@ -254,7 +254,7 @@ namespace deskmonitor
         /// every fresh sampler, like the mask.</summary>
         public void SetNetAdapter(string id) => _netAdapterId = id;
 
-        // 设置 → 采样项目 → 网络 → Clash/Mihomo — same volatile single-writer contract
+        // 设置 → 模块 → 网络 → Clash/Mihomo — same volatile single-writer contract
         // as _netAdapterId (written via TaskbarWindow.SetClashApi). Enabled is on by
         // default; a null/empty address = the conventional default
         // (ClashSampler.DefaultAddress, substituted at the per-tick hand-off — a stock
@@ -275,7 +275,7 @@ namespace deskmonitor
             _clashApiSecret = secret;
         }
 
-        // 设置 → 采样项目 → 网络 → 公网 IP — same volatile single-writer contract as
+        // 设置 → 模块 → 网络 → 公网 IP — same volatile single-writer contract as
         // _netAdapterId (written via TaskbarWindow.SetPublicIpLookup). On by default.
         private volatile bool _publicIpLookupEnabled = true;
 
