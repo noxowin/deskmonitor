@@ -548,6 +548,14 @@ version. The elevated helper runs from an administrator-only staging folder and 
 before the original app shuts down. It waits for the original process to exit, swaps the executable
 with a backup and then restarts the app. If the restart fails, it attempts to restore the backup.
 
+Keep the immediate swap file in staging and the verified snapshots in the sibling vault.
+`InstallBackups` is shared with Windows PowerShell 5.1 and must compile under C# 5.
+Capture after shutdown, before replacement. Prune only after a successful handoff.
+Never let a cleanup error revert a running successor. Rotation checks the timestamp,
+token, receipt and hashes, skips unknown files and links, and never recursively deletes.
+When upgrading from an old helper, import only the legacy file for this version and token.
+See [local installation and recovery](../README.md#本地安装和回滚).
+
 An in-app upgrade to 0.4.2 left the new executable with just the two inherited full-control
 entries from staging (SYSTEM and Administrators). The elevated application started but Explorer
 could not run that same executable as the desktop user for plugin requests. The installed backup

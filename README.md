@@ -75,7 +75,23 @@
 
 在 **设置 → 关于 → 检查更新** 可下载并安装 DeskMonitor 的稳定版。安装会重启应用。
 
-如果更新到 0.4.2 后 Windows 反复提示无法访问 `DeskMonitor.exe`，请退出主程序，从[最新稳定版](https://github.com/noxowin/deskmonitor/releases/latest)下载新版。将原目录中的旧程序改名备份，再把下载的 `DeskMonitor.exe` 复制到原目录并启动。保留 `settings.yaml`、`plugins` 和电量历史文件。
+如果更新到 0.4.2 后 Windows 反复提示无法访问 `DeskMonitor.exe`，请退出主程序，从[最新稳定版](https://github.com/noxowin/deskmonitor/releases/latest)下载新版。将旧程序移到安装目录之外，再把下载的 `DeskMonitor.exe` 复制到原目录并启动。保留 `settings.yaml`、`plugins` 和电量历史文件。
+
+### 本地安装和回滚
+
+应用内更新和本地安装脚本共用回滚目录。安装在 `D:\Tools\DeskMonitor` 时，备份放在同级的 `D:\Tools\DeskMonitor.Backups`。每次成功更新后保留最近两个不同的旧程序，按文件内容区分同版本的不同构建。子目录以备份时的 UTC 时间开头。
+
+从源码目录更新已有安装时，先结束文件传输，确认本机构建可信后运行以下命令。首次安装只需将主程序复制到空目录。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Install-Local.ps1 -Package .\bin\Release\net48\DeskMonitor.exe -Installation D:\Tools\DeskMonitor
+```
+
+脚本请求正常退出，替换主程序后重新启动。加上 `-NoStart` 可更新已停止的安装并保持停止。回滚也会触发旧备份清理，建议按以下顺序操作。
+
+1. 退出 DeskMonitor。如需恢复旧配置，提前将选定备份的 `settings.yaml` 复制到临时位置。
+2. 将 `-Package` 指向该备份里的 `DeskMonitor.exe`，加上 `-NoStart` 运行脚本。
+3. 按需从临时位置恢复配置，再启动主程序。插件和电量历史始终保留在原位置。
 
 ## 开发与编译
 
@@ -99,6 +115,8 @@ dotnet build DeskMonitor.sln -c Release
 在管理员 PowerShell 中给第二条命令追加 `--desktop-upgrade`，可单独检查旧版升级后的权限恢复。该检查要求资源管理器以普通用户身份运行，仅在临时目录中替换测试文件。
 
 ## 发布仓库
+
+主程序和官方插件分别在各自的 Git 工作目录中开发。先在本地开发分支保存改动，发布时再合入主分支。不要在临时发布目录或主程序的历史插件示例里维护独立插件。修改共享协议后，在两边核对 `extensions/contract/PluginContract.cs` 并分别构建。
 
 - [DeskMonitor 发布页](https://github.com/noxowin/deskmonitor/releases) 发布主程序、许可说明和校验文件。
 - [官方插件发布页](https://github.com/noxowin/deskmonitor-plugins/releases) 单独发布新版 `.plugin` 安装包。

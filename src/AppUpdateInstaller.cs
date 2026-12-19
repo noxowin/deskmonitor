@@ -78,19 +78,23 @@ namespace deskmonitor
                 return 1;
             }
 
-            string backup = Path.Combine(parentFolder, $"DeskMonitor-before-{version}-{token}.backup");
+            // Immediate rollback stays on the same volume. The retained copy is independent
+            // of the private staging ACL and never lives beside the running executable.
+            string backup = Path.Combine(staging, "rollback.exe");
+            string snapshot = null;
             byte[] access = null;
             bool replaced = false;
             try
             {
                 OfficialReleases.VerifySha256(download, args[3]);
                 access = CaptureAccess(target);
+                snapshot = InstallBackups.Capture(parentFolder, target,
+                    Path.Combine(parentFolder, "settings.yaml"), DateTime.UtcNow);
                 File.Replace(download, target, backup);
                 replaced = true;
                 RestoreAccess(target, access);
                 OfficialReleases.VerifySha256(target, args[3]);
                 using (Start(target, $"{CleanupArgument} {token}")) { }
-                return 0;
             }
             catch (Exception ex)
             {
@@ -104,12 +108,28 @@ namespace deskmonitor
                         if (access != null) RestoreAccess(target, access);
                     }
                     using (Start(target, $"{CleanupArgument} {token}")) { }
+                    if (snapshot != null)
+                    {
+                        try { InstallBackups.Discard(parentFolder, snapshot); }
+                        catch (Exception cleanup) { Logger.Warn("已恢复旧版本，保留额外回滚副本", cleanup); }
+                    }
                 }
                 catch (Exception restore) { Logger.Error("应用更新恢复失败", restore); }
                 System.Windows.MessageBox.Show("安装更新失败。" + Environment.NewLine + ex.Message,
                     "DeskMonitor 更新", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
                 return 1;
             }
+            // A housekeeping error must never roll back a running successor.
+            try { File.Delete(backup); }
+            catch (Exception ex) { Logger.Warn("无法清除临时回滚程序", ex); }
+            PruneBackups(parentFolder);
+            return 0;
+        }
+
+        private static void PruneBackups(string folder)
+        {
+            try { InstallBackups.Prune(folder); }
+            catch (Exception ex) { Logger.Warn("无法清理旧版程序备份", ex); }
         }
 
         // ReplaceFile can leave inherited ACEs from the private staging directory.
@@ -139,8 +159,28 @@ namespace deskmonitor
             catch (Exception ex) { Logger.Warn("更新后无法恢复主程序继承权限", ex); }
             ThreadPool.QueueUserWorkItem(_ =>
             {
+                try
+                {
+                    if (Directory.Exists(staging) && !IsReparsePoint(staging))
+                        ImportLegacyBackup(AppDomain.CurrentDomain.BaseDirectory, token);
+                }
+                catch (Exception ex) { Logger.Warn("无法归档旧更新程序生成的备份，原文件已保留", ex); }
                 for (int i = 0; i < 10 && !CleanStage(staging); i++) Thread.Sleep(500);
             });
+        }
+
+        // Only the previous helper's exact token and target version qualify. Never sweep the install folder.
+        internal static void ImportLegacyBackup(string folder, string token)
+        {
+            if (!ValidToken(token)) return;
+            string old = Path.Combine(folder, $"DeskMonitor-before-{VersionInfo.CurrentVersion}-{token}.backup");
+            if (!File.Exists(old) || IsReparsePoint(old)
+                || System.Reflection.AssemblyName.GetAssemblyName(old).Name != "DeskMonitor") return;
+            string snapshot = InstallBackups.Capture(folder, old, Path.Combine(folder, "settings.yaml"), DateTime.UtcNow);
+            if (InstallBackups.Digest(old) != InstallBackups.Digest(Path.Combine(snapshot, OfficialReleases.AppFileName)))
+                throw new IOException("旧更新备份已发生变化。");
+            File.Delete(old);
+            PruneBackups(folder);
         }
 
         internal static void RefreshStagingInheritance(string path)

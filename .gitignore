@@ -38,3 +38,6 @@ __pycache__/
 *.Backups/
 backup-before-*/
 .deskmonitor-update-*/
+/plugins/
+/battery-history.*.json
+/peripheral-battery-history.json

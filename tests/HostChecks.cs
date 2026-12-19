@@ -1437,6 +1437,64 @@ static class HostChecks
         Console.WriteLine("PASS legacy inherited ACL, explicit/protected/custom ACL exclusions");
     }
 
+    static void CheckBackupRetention(string executable)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "deskmonitor-retention-" + Guid.NewGuid().ToString("N"));
+        string app = Path.Combine(root, "app");
+        string exe = Path.Combine(app, "DeskMonitor.exe");
+        string cfg = Path.Combine(app, "settings.yaml");
+        string vault = app + ".Backups";
+        Directory.CreateDirectory(app);
+        try
+        {
+            var type = TypeOf("deskmonitor.InstallBackups");
+            var capture = type.GetMethod("Capture", All);
+            var discard = type.GetMethod("Discard", All);
+            Action prune = () => type.GetMethod("Prune", All).Invoke(null, new object[] { app });
+            DateTime now = DateTime.UtcNow.AddDays(-1);
+            Func<int, string, string> save = (n, build) =>
+            {
+                File.WriteAllText(exe, build);
+                return (string)capture.Invoke(null, new object[] { app, exe, cfg, now.AddMinutes(n) });
+            };
+            string bad = save(0, "broken");
+            File.AppendAllText(Path.Combine(bad, "DeskMonitor.exe"), "changed");
+            string mixed = save(1, "extra");
+            File.WriteAllText(Path.Combine(mixed, "user.txt"), "keep");
+            string foreign = Directory.CreateDirectory(Path.Combine(vault, "personal")).FullName;
+            string old = save(2, "first");
+            File.WriteAllText(cfg, "before");
+            string second = save(3, "second");
+            string failed = save(4, "failed");
+            discard.Invoke(null, new object[] { app, failed });
+            Check(!Directory.Exists(failed) && Directory.Exists(old) && Directory.Exists(second),
+                "Failed installation changed rollback history");
+            File.WriteAllText(cfg, "after");
+            string third = save(5, "third");
+            string latest = save(6, "third");
+            prune();
+            prune();
+            Check(!Directory.Exists(old) && !Directory.Exists(third) && Directory.Exists(second)
+                && File.ReadAllText(Path.Combine(latest, "settings.yaml")) == "after"
+                && File.ReadAllText(Path.Combine(second, "settings.yaml")) == "before",
+                "Did not keep two different builds with their settings");
+            Check(File.Exists(Path.Combine(mixed, "user.txt")) && Directory.Exists(foreign)
+                && File.Exists(Path.Combine(bad, "DeskMonitor.exe")), "Unowned or invalid snapshot removed");
+            string token = Guid.NewGuid().ToString("N");
+            var version = TypeOf("deskmonitor.VersionInfo").GetField("CurrentVersion").GetValue(null);
+            string legacy = Path.Combine(app, "DeskMonitor-before-" + version + "-" + token + ".backup");
+            File.Copy(executable, legacy);
+            var import = TypeOf("deskmonitor.AppUpdateInstaller").GetMethod("ImportLegacyBackup", All);
+            import.Invoke(null, new object[] { app, Guid.NewGuid().ToString("N") });
+            Check(File.Exists(legacy), "Wrong update token consumed backup");
+            import.Invoke(null, new object[] { app, token });
+            Check(!File.Exists(legacy) && !Directory.Exists(second) && Directory.Exists(latest)
+                && Directory.GetDirectories(vault).Length == 5, "Legacy backup did not rotate");
+            Console.WriteLine("PASS two distinct rollback builds, paired settings, failed swap, legacy handoff and unknown data");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     static void CheckUpdateAccess(string executable, bool checkDesktop)
     {
         string root = Path.Combine(Path.GetTempPath(), "deskmonitor-check-" + Guid.NewGuid().ToString("N"));
@@ -1545,6 +1603,7 @@ static class HostChecks
             CheckPanelLifetime(args[0]);
             CheckPluginInventory();
             CheckUpdateAccess(args[0], false);
+            CheckBackupRetention(args[0]);
             CheckLive();
             CheckDeviceOrder(args[0]);
             CheckTransfers(args[0]);
