@@ -16,6 +16,8 @@
 
 ## 开始使用
 
+> 当前为 [DeskMonitor v0.5.1-preview.3](https://github.com/noxowin/deskmonitor/releases/tag/v0.5.1-preview.3) 的预览源码。预览版需手动下载，正式版仍可通过下方链接获取。
+
 1. 从 [GitHub Releases](https://github.com/noxowin/deskmonitor/releases/latest) 下载 `DeskMonitor.exe`，放到独立目录并运行。适用于 Windows 10 和 Windows 11，需要 .NET Framework 4.8。
 2. 右键任务栏上的监测区域，打开 **设置 → 模块**。
 3. 在列表底部展开 **官方仓库**，浏览、安装、更新或移除插件。手动下载的 `.plugin` 文件也可以通过 **导入插件** 或 **打开插件目录** 安装。已安装的旧版 ZIP 插件可以继续使用。
@@ -24,6 +26,8 @@
 | 插件 | 显示内容 |
 | --- | --- |
 | 外设电量 | 鼠标、键盘、耳机和手柄的图标与电量 |
+| [华为分享预览版](https://github.com/noxowin/deskmonitor-plugins/releases/tag/huawei-share-v0.1.11-preview.1) | 发现同一局域网内的兼容设备，确认收发文件 |
+| [LocalSend 预览版](https://github.com/noxowin/deskmonitor-plugins/releases/tag/localsend-v0.2.1-preview.1) | 与局域网内的 LocalSend 客户端收发文件 |
 | 电脑电源 | 电脑电池电量、充电状态及 Windows 提供的剩余续航 |
 | 今日进度 | 本地一天已经过去的比例和距离午夜的时间 |
 
@@ -39,7 +43,7 @@
 
 打开 **设置 → 外观 → 状态栏**，点击实时预览中的模块，选中框会标出它的位置。拖动时模块跟随指针，橙线指示插入位置，松开完成排序。可按 Esc 或在预览框外松开取消。隐藏项和暂时没有读数的插件可用下拉列表选择，再点 **前移** 或 **后移**。**恢复默认排序** 保留模块样式。
 
-请先升级到 **DeskMonitor v0.5.1**，再通过官方仓库安装或更新[外设电量 v0.3.2](https://github.com/noxowin/deskmonitor-plugins/releases/tag/peripheral-battery-v0.3.2)。新版支持按设备单独选择、排序和设置样式。相邻的两个半行电量设备优先上下排列。将其他模块拖到两个设备之间的橙线即可插入。要独占末尾，拖到预览最右侧，选 **单行 · 独占一格**。
+请先升级到 **DeskMonitor v0.5.0 或更高版本**，再通过官方仓库安装或更新[外设电量 v0.3.2](https://github.com/noxowin/deskmonitor-plugins/releases/tag/peripheral-battery-v0.3.2)。新版支持按设备单独选择、排序和设置样式。相邻的两个半行电量设备优先上下排列。将其他模块拖到两个设备之间的橙线即可插入。要独占末尾，拖到预览最右侧，选 **单行 · 独占一格**。
 
 状态栏调整先在预览中显示。支持 **撤销**、**重做** 和 **全部放弃**，点击 **应用** 后保存。切换页面会保留草稿，关闭有改动的设置窗口会提示确认。采样开关和插件启停即时生效。
 
@@ -123,6 +127,6 @@ dotnet build DeskMonitor.sln -c Release
 
 ## 来源与许可
 
-任务栏、悬浮窗和系统指标基于 LineSoft 的 TaskMonitor。DeskMonitor 增加了独立插件宿主、插件管理、外观设置以及三个可独立安装的插件。原项目的 Apache-2.0 许可和版权声明已保留。[上游项目](https://github.com/linesoft2/TaskMonitor) · [许可证](LICENSE) · [第三方组件声明](THIRD-PARTY-NOTICES.md)
+任务栏、悬浮窗和系统指标基于 LineSoft 的 TaskMonitor。DeskMonitor 增加了独立插件宿主、插件管理、外观设置以及可独立安装的插件。原项目的 Apache-2.0 许可和版权声明已保留。[上游项目](https://github.com/linesoft2/TaskMonitor) · [许可证](LICENSE) · [第三方组件声明](THIRD-PARTY-NOTICES.md)
 
 界面使用由 iNKORE Studios 及其贡献者开发的 [iNKORE.UI.WPF.Modern](https://github.com/iNKORE-NET/UI.WPF.Modern)。
