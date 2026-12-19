@@ -45,7 +45,7 @@ namespace deskmonitor
             AutoColumnWidth.Click += (_, __) => StoreColumn(0);
             ResetColumn.Click += (_, __) =>
             {
-                if (!_columns.Remove(ColumnPicker.SelectedIndex + 1)) return;
+                if (!ColumnCard.IsEnabled || !_columns.Remove(ColumnPicker.SelectedIndex + 1)) return;
                 LoadColumn();
                 RefreshDraft();
             };
@@ -53,12 +53,18 @@ namespace deskmonitor
 
         private void FollowModuleColumn(int slot)
         {
-            if (_frame == null || _frame.Columns.Count == 0 || slot < 0 || _loadingColumn) return;
+            if (_loadingColumn) return;
+            if (_frame == null || _frame.Columns.Count == 0 || slot < 0)
+            {
+                ColumnCard.IsEnabled = false;
+                return;
+            }
             int index = ColumnPicker.SelectedIndex;
+            ColumnCard.IsEnabled = true;
             if (index >= 0 && index < _frame.Columns.Count &&
                 (_frame.Columns[index].Top == slot || _frame.Columns[index].Bottom == slot)) return;
             int target = _frame.Columns.FindIndex(c => c.Top == slot || c.Bottom == slot);
-            if (target < 0) return;
+            ColumnCard.IsEnabled = target >= 0;
             _loadingColumn = true;
             try { ColumnPicker.SelectedIndex = target; }
             finally { _loadingColumn = false; }
@@ -86,8 +92,8 @@ namespace deskmonitor
                     ColumnPicker.SelectedIndex = Math.Max(0, Math.Min(previous, names.Length - 1));
                 }
                 finally { _loadingColumn = false; }
-                FollowModuleColumn(EditedSlot);
             }
+            FollowModuleColumn(EditedSlot);
             LoadColumn();
         }
 
@@ -124,7 +130,7 @@ namespace deskmonitor
         private void StoreColumn(int? requestedWidth)
         {
             int number = ColumnPicker.SelectedIndex + 1;
-            if (_loadingColumn || _frame == null || number <= 0 || number > _frame.Columns.Count) return;
+            if (!ColumnCard.IsEnabled || _loadingColumn || _frame == null || number <= 0 || number > _frame.Columns.Count) return;
             _columns.TryGetValue(number, out var previous);
             int width = requestedWidth ?? previous?.Width ?? 0;
             int gap = (int)ColumnGapSlider.Value;

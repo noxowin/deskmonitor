@@ -219,7 +219,8 @@ namespace deskmonitor
                 if (section?.BatteryOptions == null || PluginRows[pos] == section.OverflowRow) return false;
                 string mode = StyleAt(pos).PluginStyle;
                 return mode == null ? section.UsesBatteryRing(PluginRows[pos]) :
-                    (mode == "ColorRing" || mode == "SegmentedRing") && section.TaskbarRows[PluginRows[pos]].BatteryPercent.HasValue;
+                    (mode == "ColorRing" || mode == "SegmentedRing") && (section.TaskbarRows[PluginRows[pos]].BatteryPercent.HasValue ||
+                        section.TaskbarRows[PluginRows[pos]].Placeholder);
             }
             public bool UsesCompactIcon(int pos) => UsesBatteryRing(pos) || UsesIconOnly(pos);
             public bool IsCenteredSingleRow(int pos) => (CenterSingleRows || Forced?.Contains(pos) == true) && (pos & 1) == 0
@@ -1865,6 +1866,13 @@ namespace deskmonitor
                 var reading = readings[rowIndex];
                 var module = layout.StyleAt(pos);
                 s.UseFont(layout.EditorSlotAt(pos));
+                s.Ink(module.ResolveColor(!overflow && !reading.IsStale && !layout.UsesIconOnly(pos) &&
+                    reading.Percent.HasValue ? reading.Percent.Value : double.NaN, false));
+                if (reading.Placeholder && !overflow)
+                {
+                    ctx.DrawText("—", s.Type.Center, rect, s.LabelBrush);
+                    continue;
+                }
                 // Icon-only items can use the outside text padding. Keep the same
                 // midpoint and leave a one-DIP gutter between stacked icons.
                 if (!layout.Vertical && layout.UsesCompactIcon(pos))
@@ -1940,6 +1948,7 @@ namespace deskmonitor
             }
             DrawMetricLabel(ctx, s, 3, labelRect, strip: true);
             ctx.DrawText(usageValue, s.Type.Center, usageRect, s.TextBrush);
+            s.ReadingInk(3, true);
             ctx.DrawText(tempValue, s.Type.Center, tempRect, s.TextBrush);
         }
 
@@ -1973,6 +1982,7 @@ namespace deskmonitor
             var downRect = new D2D_RECT_F { left = left + inset, top = y, right = right - inset, bottom = y + valueBand };
             DrawMetricLabel(ctx, s, 4, upLabel, strip: true);
             ctx.DrawText(upValue, s.Type.Center, upRect, s.TextBrush);
+            s.ReadingInk(4, true);
             DrawMetricLabel(ctx, s, 4, downLabel, strip: true, download: true);
             ctx.DrawText(downValue, s.Type.Center, downRect, s.TextBrush);
         }
@@ -2023,6 +2033,7 @@ namespace deskmonitor
             var tempRow = new D2D_RECT_F { left = cell.left, top = usageRow.bottom, right = cell.right, bottom = cell.bottom };
             DrawMetricLabel(ctx, s, 3, cell, usageValue, tempValue);
             ctx.DrawText(usageValue, s.Type.Value, usageRow, s.TextBrush);
+            s.ReadingInk(3, true);
             ctx.DrawText(tempValue, s.Type.Value, tempRow, s.TextBrush);
         }
 

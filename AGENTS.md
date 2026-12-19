@@ -22,10 +22,13 @@ This file provides guidance to AI coding agents when working with code in this r
 A Windows taskbar widget: a self-drawn taskbar overlay (default CPU/内存, 磁盘/GPU, 网络 ↑/↓;
 外观 → 状态栏 edits a draft, only 应用 persists it, see settings-plumbing §19) that pops up a fluent acrylic detail
 window on click. WPF on .NET
-Framework 4.8. **No main window**; the only persistent UI is that overlay — optionally detached
+Framework 4.8. **No main window**. Plugins may opt into tray icons. The overlay can detach
 into a free-floating card widget (设置 → 外观 → 悬浮模式, gotchas §36). The process stays alive via
 `ShutdownMode="OnExplicitShutdown"`; exit is via the overlay's right-click menu. The host reads
 plugin metrics and launches interactive plugin windows through [the plugin API](docs/plugin-api.md).
+Require explicit plugin opt-in for file entry points (`fileShare`) and menu actions (`shortcut`).
+One active file per plugin ID. Keep one broker PID for settings and discovery. Route switches
+and file changes through `PluginLifecycle` (see [architecture](docs/architecture.md)).
 
 ## Build & run
 
@@ -34,7 +37,7 @@ dotnet build DeskMonitor.csproj -c Debug
 bin\Debug\net48\DeskMonitor.exe
 ```
 
-SDK-style csproj, `net48`, `UseWPF=true`. Non-UI host checks: `tests/HostChecks.cs` (see README).
+Build with x64 MinGW-w64 `g++.exe` on PATH (see README). SDK-style csproj, `net48`, `UseWPF=true`. Non-UI host checks: `tests/HostChecks.cs` (see README).
 
 **A live exe locks the output**, so `dotnet build` fails at the copy step with `error
 MSB3021`/`MSB3027` naming `DeskMonitor.exe (PID)` — that is NOT a compile failure. Stop the
@@ -154,7 +157,7 @@ statement is a comment at the code site named there. Companion: [`settings-plumb
 
 **Samplers / metrics**
 
-9. **`NetSampler` never enumerates NICs per tick** (~275ms = ~97% of idle CPU).
+9. **One `NetRateWorker` per sampler**. No per-tick NIC enumeration or new worker per query.
 10. **Live CPU speed = PDH `% Processor Performance` × base clock**, not `CallNtPowerInformation`.
 11. **Per-process CPU/RAM/disk = ONE `NtQuerySystemInformation` walk**; the disk column is the 24H2+ trailer, NOT SRUM.
 12. **Disk/GPU replicate Taskmgr exactly** (`IOCTL_DISK_PERFORMANCE` / DXCore COM); disk handles are opened and closed per query, never held. On Win10 fetch the base `IDXCoreAdapter` + all four attribute passes; capability gates — never OS-version checks — drive the fallbacks.

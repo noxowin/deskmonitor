@@ -271,10 +271,20 @@ geometry log includes `分割线=True/False`.
 设置 → 模块 lists all installed plugin cards after the five built-ins. Each
 `InstalledPluginCard` owns its enable switch, panel and input controls. The repository
 is requested only when explicitly opened or refreshed. Catalog reloads preserve the
-expanded cards by plugin ID.
+expanded cards by plugin ID. Each card lists the files for its ID. A manual selection
+persists `preferredFile` (basename) and `preferredVersion` in the ID's preference.
+Automatic selection clears both. Only [catalog candidates](plugin-api.md#多份文件与版本选择)
+can become active. The lifecycle token distinguishes rapid restarts of the same file,
+so retired polls and stale panel snapshots cannot carry over to the next activation.
 App resolves the current catalog to an activation list. SamplingController reapplies that list
-on rebuild. Disabling a plugin cancels its pending request. The retired `pluginDisplayEnabled`
+on rebuild. Disabling a plugin cancels its pending poll and closes its [panel session](architecture.md).
+The retired `pluginDisplayEnabled`
 key is ignored when loading old settings.
+
+The `explorer` preference is per ID and defaults to off. The current compatible file
+must opt in through [fileShare](plugin-api.md#宿主入口和官方仓库) before the checkbox
+appears. Switching to an older file preserves the preference but suppresses the
+entry and delivery. The tray and taskbar menu preferences are independent.
 
 The plugin details checkbox calls `App.ChangePluginRowVisibility` and saves the row ID
 in that plugin's `hiddenRows` list. The next sampling tick reapplies the preference to the
@@ -334,15 +344,26 @@ and preview share §12's order, including hidden and inactive entries. Per-modul
 catalog changes and broadcasts an immutable `ModuleLayout` through the overlay manager.
 Each module may override the font family, label size, value size and icon size.
 CPU, RAM, disk and GPU utilization also support an icon ring, optionally with a value.
-GPU temperature alone always remains numeric.
+GPU temperature has a numeric reading unless the module uses the icon-only override.
 
 排列与列宽, 读数与标签, 字体与图标 and 整体设置 share one preview, module picker and
 draft. Switching sections changes only the visible controls and scroll position.
 The editor retains its baseline across page changes and reconciles pending order with
 catalog refreshes. Apply saves the whole draft on a copy of AppSettings before publishing
-to live overlays. Failure keeps the draft and the previous running state. Cancel restores
-the baseline. Closing drops pending edits. Sampling switches, plugin installation and
+to live overlays. Failure keeps the draft and the previous running state. 全部放弃 restores
+the baseline. Closing a dirty settings window prompts before discarding edits. Sampling switches, plugin installation and
 the separate placement, floating, panel and theme controls retain their own lifecycles.
+
+BarHistory groups one slider drag and records completed drops. Hover previews and
+the synthetic StressExample use separate render state. The example substitutes its own
+snapshot, GPU mode and three synthetic plugin cells. Their slots never enter saved order.
+BarProfile serializes stable keys, module options, columns, labels and GPU display choices.
+Profiles are replaced as a list on save/delete and committed with the bar draft.
+Ctrl-click adds targets. Batch sync copies only checked styling fields from the primary item.
+Colors are #RRGGBB. Comparisons are strict and use percent, Celsius and MiB/s.
+Explicit plugin battery percentages qualify. Missing or stale values keep the base color.
+A per-item keepOffline flag creates an overlay-only dash for missing or stale readings
+under an enabled multi-item provider. Hidden rows and disabled plugins leave no gap.
 
 Horizontal and floating layouts use Solo (single) and Half. Two adjacent visible half
 modules share one visible column. `columns` is keyed by one-based horizontal position.

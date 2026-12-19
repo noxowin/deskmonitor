@@ -184,7 +184,9 @@ namespace deskmonitor
             Logger.Info("退出");
             _stopping = true;
             _accentColorDescriptor?.RemoveValueChanged(ThemeManager.Current, OnActualAccentColorChanged);
+            DisposeShortcuts();
             _pluginWatcher?.Dispose();
+            _pluginLifecycle?.Dispose();
             _secondInstanceWait?.Unregister(null);
             _secondInstanceWait = null;
             _secondInstanceEvent?.Dispose();
@@ -384,6 +386,7 @@ namespace deskmonitor
             if (samplingMask == SystemSampler.MaskCpu) _config.CpuSamplingEnabled = null;
             _taskbars.SetMetricSamplingMask(samplingMask);
             _taskbars.SetMetricDisplay(new MetricDisplay(_config.MetricDisplay, samplingMask));
+            _pluginLifecycle = new PluginLifecycle(RefreshPluginCatalog);
             StartPluginWatcher();
             ApplyPluginSettings();
             _sampling.SetMergeByPath(_config.MergeSamePathProcesses != false);
@@ -417,6 +420,7 @@ namespace deskmonitor
 
         private void RefreshTransfers()
         {
+            RefreshShortcuts(_sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty);
             if (_detail?.Column >= TaskbarWindow.FirstPluginSlot) _detail.Refresh();
             foreach (var window in _pinned)
                 if (window.Column >= TaskbarWindow.FirstPluginSlot) window.Refresh();
@@ -429,6 +433,10 @@ namespace deskmonitor
             foreach (var w in _pinned) w.Refresh();
             _settings?.RefreshAbout();   // the About page's live waveform (no-op unless showing)
             var plugins = _sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty;
+            if (!_pluginLifecycle.Busy && _pluginGroups.Any(g => g.Pending != null
+                && plugins.FindPlugin(g.Id)?.IsTransferring != true && !PluginLifecycle.Transferring(g.Selected)))
+                RefreshPluginCatalog();
+            RefreshShortcuts(plugins);
             _settings?.RefreshPluginStatus(plugins);
             if (_pluginOrder.Observe(plugins)) UpdateOverlayOrder();
             foreach (var section in plugins.Sections)
@@ -710,9 +718,12 @@ namespace deskmonitor
         // The settings window — at most one; a second menu click re-activates it.
         private SettingsWindow _settings;
 
-        private void ShowTaskbarMenu()
+        private void ShowTaskbarMenu() => ShowShortcutMenu(null);
+
+        private void ShowShortcutMenu(string only)
         {
             EnsureTaskbarMenu();
+            PopulateShortcuts(only);
             // WPF Popup chooses its initial DPI from PlacementTarget's location, even with
             // Placement=MousePoint. Move the invisible host to the cursor in physical pixels
             // and flush the resulting WM_DPICHANGED before the menu creates its popup HWND.
@@ -807,14 +818,20 @@ namespace deskmonitor
                 // The About page's live waveform reads the same latest snapshot.
                 () => _sampling.LatestSnapshot);
             _settings.ConfigureMetricDisplay(_taskbars.Display);
-            _settings.ConfigureModules(_taskbars, _pluginOrder.KeyFor, _config.Modules, _config.Columns, ApplyBarDraft);
+            _settings.ConfigureModules(_taskbars, _pluginOrder.KeyFor, _config.Modules, _config.Columns, ApplyBarDraft, _config.BarProfiles);
+            _settings.Closing += (_, e) =>
+            {
+                if (!_stopping && !Dispatcher.HasShutdownStarted && !_settings.CanDiscardLayout()) e.Cancel = true;
+            };
             _settings.Closed += (s, e) =>
             {
                 _settings = null;
                 ScheduleIdleTrim();
             };
             _settings.RefreshPluginStatus(_sampling.LatestSnapshot?.Plugins ?? PluginSnapshot.Empty);
+            Logger.Info("准备显示设置窗口");
             _settings.Show();
+            Logger.Info("设置窗口 Show 已返回");
             _settings.Activate();
         }
 
@@ -884,6 +901,7 @@ namespace deskmonitor
             _taskbars.SetMetricDisplay(draft.Display);
             _taskbars.SetModules(draft.Layout);
             _taskbars.SetItemOrder(draft.Order);
+            ApplyPluginSettings();
             return true;
         }
 
@@ -1229,6 +1247,8 @@ namespace deskmonitor
             new PluginCatalog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "plugins"));
         private readonly PluginDisplayOrder _pluginOrder = new PluginDisplayOrder();
         private PluginFolderWatcher _pluginWatcher;
+        private PluginLifecycle _pluginLifecycle;
+        private PluginGroup[] _pluginGroups = Array.Empty<PluginGroup>();
         private readonly Dictionary<string, int> _batteryRefreshVersions = new();
         private readonly Dictionary<string, BatteryReport> _lastBatteryReports = new();
         private BatteryNotices _batteryNotices;
@@ -1239,9 +1259,7 @@ namespace deskmonitor
             {
                 _pluginWatcher = new PluginFolderWatcher(_pluginCatalog, Dispatcher, () =>
                 {
-                    if (_stopping) return;
-                    ApplyPluginSettings();
-                    _settings?.ReloadPlugins();
+                    if (!_pluginLifecycle.Busy) RefreshPluginCatalog();
                 });
             }
             catch (Exception ex) { Logger.Warn("无法监视插件目录", ex); }
@@ -1258,12 +1276,22 @@ namespace deskmonitor
             _settings?.UpdateItemOrder(order, _pluginOrder.Defaults, _pluginOrder.Names);
         }
 
+        private void RefreshPluginCatalog()
+        {
+            if (_stopping) return;
+            ApplyPluginSettings();
+            _settings?.ReloadPlugins();
+        }
+
         private void ApplyPluginSettings()
         {
+            if (_stopping) return;
             try
             {
                 var preferences = _config.Plugins ?? new List<PluginPreference>();
-                var installed = _pluginCatalog.List();
+                _pluginGroups = _pluginCatalog.Inventory(preferences);
+                _pluginLifecycle.DeferTransfers(_pluginGroups);
+                var installed = _pluginGroups.Select(group => group.Selected).Where(p => p != null).ToArray();
                 _pluginOrder.Update(installed);
                 string legacyOwner = _pluginOrder.MigrateLegacy(_config);
                 if (legacyOwner != null) PeripheralBatteryMonitor.ImportLegacyHistory(legacyOwner);
@@ -1274,9 +1302,11 @@ namespace deskmonitor
                     return (saved?.Enabled ?? plugin.SingleFile)
                         ? new PluginActivation(plugin, plugin.Manifest.InputFileName != null ? saved?.InputFile : null,
                             _pluginOrder.SlotFor(plugin), saved,
-                            _batteryRefreshVersions.TryGetValue(plugin.Manifest.Id, out int version) ? version : 0) : null;
+                            _batteryRefreshVersions.TryGetValue(plugin.Manifest.Id, out int version) ? version : 0).WithDisplay(_config.Modules) : null;
                 }).Where(plugin => plugin != null).ToArray();
+                enabled = _pluginLifecycle.Reconcile(enabled);
                 _sampling.SetPlugins(enabled);
+                ReconcileShortcuts(enabled);
                 bool WasDisabled(int slot) => slot >= TaskbarWindow.FirstPluginSlot
                     && !enabled.Any(plugin => plugin.Slot == slot);
                 if (_detail != null && WasDisabled(_detail.Column)) CloseDetail();
@@ -1285,7 +1315,10 @@ namespace deskmonitor
             catch (Exception ex)
             {
                 Logger.Warn("读取插件目录失败", ex);
+                _pluginGroups = Array.Empty<PluginGroup>();
+                _pluginLifecycle.Reconcile(Array.Empty<PluginActivation>());
                 _sampling.SetPlugins(Array.Empty<PluginActivation>());
+                ReconcileShortcuts(Array.Empty<PluginActivation>());
             }
         }
 
@@ -1293,7 +1326,8 @@ namespace deskmonitor
         {
             if (_config.Plugins == null) _config.Plugins = new List<PluginPreference>();
             return new PluginManagerView(
-                _pluginCatalog, _config.Plugins,
+                _pluginCatalog, _config.Plugins, _pluginLifecycle, () => _pluginGroups,
+                ApplyPluginSettings, TrySaveConfig,
                 () =>
                 {
                     TrySaveConfig();

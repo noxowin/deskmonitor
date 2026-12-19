@@ -38,6 +38,7 @@ namespace deskmonitor
             private Asset Asset { get; }
             public string Tag => Release.Tag;
             public string FileName => Asset.Name;
+            public string Label => Asset.Label;
             public Version Version { get; }
 
             internal string Download(string destination)
@@ -105,6 +106,15 @@ namespace deskmonitor
             {
                 Id = "monitor." + slug;
                 Package = package;
+                // Optional label supplied by the official repository. Never used for identity or URLs.
+                string[] info = package?.Label?.Split(new[] { " | " }, StringSplitOptions.None);
+                if (info?.Length == 2 && info[0].Trim().Length is > 0 and <= 48 &&
+                    info[1].Trim().Length is > 0 and <= 200 && !package.Label.Any(char.IsControl))
+                {
+                    Name = info[0].Trim();
+                    Description = info[1].Trim();
+                    return;
+                }
                 switch (slug)
                 {
                     case "peripheral-battery":
@@ -114,6 +124,14 @@ namespace deskmonitor
                     case "device-power":
                         Name = "电脑电源";
                         Description = "显示电脑电池电量、充电状态和预计续航。";
+                        break;
+                    case "huawei-share":
+                        Name = "华为分享";
+                        Description = "与附近设备收发文件。";
+                        break;
+                    case "localsend":
+                        Name = "LocalSend";
+                        Description = "在局域网内发现设备并收发文件。";
                         break;
                     case "day-progress":
                         Name = "今日进度";

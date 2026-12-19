@@ -12,9 +12,24 @@
             <ui:SettingsCard ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
                 <StackPanel Margin="0,4,0,8">
                     <TextBlock x:Name="DescriptionText" TextWrapping="Wrap" Margin="0,0,0,8" />
+                    <StackPanel x:Name="Versions" Margin="0,0,0,6" />
                     <WrapPanel>
+                        <Button x:Name="RetryButton" Content="重试释放" Visibility="Collapsed" Margin="0,0,8,4" />
+                        <Button x:Name="AutomaticButton" Content="恢复自动选择" Visibility="Collapsed" Margin="0,0,8,4" />
+                        <Button x:Name="CleanButton" Content="清理其他副本…" Visibility="Collapsed" Margin="0,0,8,4" />
                         <Button x:Name="UpdateButton" Content="更新" Visibility="Collapsed" Margin="0,0,8,4" />
-                        <Button x:Name="RemoveButton" Content="移除" Margin="0,0,0,4" />
+                        <Button x:Name="RemoveButton" Content="移除插件…" Margin="0,0,0,4" />
+                    </WrapPanel>
+                    <WrapPanel Margin="0,8,0,4">
+                        <ComboBox x:Name="StatusMode" Width="162" Margin="0,0,12,4" AutomationProperties.Name="状态栏显示方式">
+                            <ComboBoxItem Content="在状态栏显示" />
+                            <ComboBoxItem Content="隐藏状态栏图标" />
+                            <ComboBoxItem x:Name="ActivityMode" Content="仅活动时显示" />
+                        </ComboBox>
+                        <CheckBox x:Name="TrayChoice" Content="系统托盘" Margin="0,0,14,4" />
+                        <CheckBox x:Name="ShortcutChoice" Content="状态栏右键菜单" Margin="0,0,14,4" />
+                        <CheckBox x:Name="DiscoveryChoice" Content="启用时自动发现设备" Margin="0,0,14,4" />
+                        <CheckBox x:Name="ExplorerChoice" Content="文件右键分享" Margin="0,0,14,4" ToolTip="选中文件后通过 DeskMonitor 分享。需主程序运行。" />
                     </WrapPanel>
                     <local:PluginOpenView x:Name="OpenPlugin" Margin="0,4,0,0" />
                     <Border x:Name="InputPanel" Margin="0,4,0,8">

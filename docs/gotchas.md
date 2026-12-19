@@ -161,7 +161,16 @@ primary DPI.
 
 ## 9. `NetSampler` never enumerates NICs per tick
 
-*`src/Sampling/NetSampler.cs`*
+*`src/Sampling/NetSampler.cs`, `src/Sampling/NetRateWorker.cs`*
+
+A 3417 ms network step and an overlapping heartbeat warning in the Dec 14 log prompted
+separate timing of enumeration, link checks, counters and synchronous snapshot subscribers.
+The heartbeat covers publication and identifies idle waits separately. The network worker
+coalesces requests, owns both histories and normalizes counter deltas by elapsed time.
+A switch or disable invalidates pending results. Empty selections skip four ticks before retry.
+The sampling STA waits at most one 3 ms monitor timeout for a fresh result and can reuse
+the latest same-generation sample. A worker that cannot stop blocks sampler replacement.
+SRUM remains on the sampling controller. Connection details also check adapter identity.
 
 `NetworkInterface.GetAllNetworkInterfaces()` costs ~275ms — it was ~97% of idle CPU. The NIC
 is cached and re-enumerated only in `SelectAdapter`/`TrySelect` (reselect events + the

@@ -32,3 +32,9 @@ settings.yaml
 settings.yaml.tmp
 settings.yaml.bad
 shutdown.sentinel
+__pycache__/
+*.pyc
+*.backup
+*.Backups/
+backup-before-*/
+.deskmonitor-update-*/

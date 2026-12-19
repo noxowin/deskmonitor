@@ -22,10 +22,12 @@
             <ToggleButton x:Name="RepositoryToggle" Content="官方仓库" Margin="0,0,8,4"
                           Checked="ShowRepository_Checked" Unchecked="HideRepository_Unchecked" />
             <Button x:Name="InstallButton" Content="导入插件…" Click="Install_Click" Margin="0,0,8,4" />
+            <ToggleButton x:Name="RemovedToggle" Content="已移除" Checked="Removed_Checked" Unchecked="Removed_Checked" Margin="0,0,8,4"/>
             <Button Content="打开插件目录" Click="OpenFolder_Click" Margin="0,0,0,4" />
         </WrapPanel>
         <TextBlock x:Name="OperationText" Margin="0,4,0,8" Visibility="Collapsed"
                    AutomationProperties.LiveSetting="Polite" Style="{StaticResource SecondaryText}" />
+        <StackPanel x:Name="RemovedList" Margin="0,6" Visibility="Collapsed"/>
         <StackPanel x:Name="RepositoryPanel" Visibility="Collapsed" Margin="0,8,0,0">
             <DockPanel Margin="0,0,0,8">
                 <Button DockPanel.Dock="Right" x:Name="RepositoryRefresh" Content="刷新仓库"

@@ -19,6 +19,7 @@ namespace deskmonitor
     internal sealed class NetInfo
     {
         public static readonly NetInfo Empty = new NetInfo();
+        internal NetworkInterface Source;
 
         public string ConnectionType;   // "WLAN" / "有线" / an enum name (Ppp…) / null = 未连接
         public string Ssid;             // Wi-Fi only, else null
@@ -153,7 +154,11 @@ namespace deskmonitor
 
         /// <summary>The latest published set (never null). One volatile read — cheap enough
         /// for the per-second SystemSampler tick.</summary>
-        public NetInfo Sample() => _latest;
+        public NetInfo Sample()
+        {
+            var info = _latest;
+            return ReferenceEquals(info.Source, _adapter) ? info : NetInfo.Empty;
+        }
 
         public bool Shutdown()
         {
@@ -198,7 +203,13 @@ namespace deskmonitor
                 return;
             }
 
-            var info = new NetInfo();
+            var info = new NetInfo { Source = nic };
+            if (nic.Id != _adapterId)
+            {
+                _adapterId = nic.Id;
+                _publicIp = _publicIpV6 = null;
+                _publicIpNextTryMs = 0;
+            }
             // On-demand Wi-Fi: only when the Network panel was just opened (UI thread sets the
             // flag via RequestWifiDetails). This is the ONE place on the poll path that may touch
             // the location-sensitive wlanapi — and only if the cache is stale (a hit reuses it).
@@ -239,11 +250,7 @@ namespace deskmonitor
             info.GatewayRttMs = gateway != null ? ProbeRttMs(gateway.ToString()) : -1;
             info.PublicRttMs = _publicIpLookupEnabled ? ProbeRttMs(PublicProbeHost) : -1;
 
-            if (nic.Id != _adapterId)
-            {
-                _adapterId = nic.Id;
-                _publicIpNextTryMs = 0;
-            }
+            if (!ReferenceEquals(nic, _adapter)) return;
             long nowMs = Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
             if (_publicIpLookupEnabled && nowMs >= _publicIpNextTryMs)
             {
@@ -255,6 +262,7 @@ namespace deskmonitor
                 _publicIpNextTryMs = nowMs + (ip != null || ip6 != null
                     ? PublicIpRefreshMinutes * 60_000L
                     : PublicIpRetrySeconds * 1000L);
+                if (!ReferenceEquals(nic, _adapter) || !_publicIpLookupEnabled) return;
                 if (ip != null) _publicIp = ip;
                 if (ip6 != null) _publicIpV6 = ip6;
             }

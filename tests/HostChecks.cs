@@ -1,9 +1,10 @@
-// Run against the packaged .NET Framework executable, without starting WPF or invoking a plugin.
+// Run against the packaged .NET Framework executable without WPF or installed plugins.
 using System;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -22,6 +23,204 @@ static class HostChecks
     static void Check(bool result, string reason)
     {
         if (!result) throw new InvalidOperationException(reason);
+    }
+
+    sealed class Counters : IPInterfaceStatistics
+    {
+        public long Total;
+        public override long BytesReceived { get { return Total; } }
+        public override long BytesSent { get { return Total; } }
+        public override long IncomingPacketsDiscarded { get { return 0; } }
+        public override long IncomingPacketsWithErrors { get { return 0; } }
+        public override long IncomingUnknownProtocolPackets { get { return 0; } }
+        public override long NonUnicastPacketsReceived { get { return 0; } }
+        public override long NonUnicastPacketsSent { get { return 0; } }
+        public override long OutgoingPacketsDiscarded { get { return 0; } }
+        public override long OutgoingPacketsWithErrors { get { return 0; } }
+        public override long OutputQueueLength { get { return 0; } }
+        public override long UnicastPacketsReceived { get { return 0; } }
+        public override long UnicastPacketsSent { get { return 0; } }
+    }
+
+    sealed class Adapter : NetworkInterface
+    {
+        public string Key;
+        public bool Online = true;
+        public Counters Stats = new Counters();
+        public override string Name { get { return Key; } }
+        public override string Id { get { return Key; } }
+        public override string Description { get { return Key; } }
+        public override NetworkInterfaceType NetworkInterfaceType { get { return NetworkInterfaceType.Ethernet; } }
+        public override OperationalStatus OperationalStatus { get { return Online ? OperationalStatus.Up : OperationalStatus.Down; } }
+        public override IPInterfaceStatistics GetIPStatistics() { return Stats; }
+    }
+
+    static void CheckNetWorker()
+    {
+        var a = new Adapter { Key = "A" };
+        var b = new Adapter { Key = "B" };
+        var adapters = new NetworkInterface[] { a, b };
+        int count = 0;
+        var started = new ManualResetEvent(false);
+        Func<NetworkInterface[]> enumerate = () =>
+        {
+            if (Interlocked.Increment(ref count) == 1) { started.Set(); Thread.Sleep(350); }
+            return adapters;
+        };
+        var worker = Create("deskmonitor.NetRateWorker", enumerate);
+        var type = worker.GetType();
+        Action<string, bool> request = (id, on) => type.GetMethod("Request", All).Invoke(worker, new object[] { id, on });
+        Func<string, object> read = id => type.GetMethod("Read", All).Invoke(worker, new object[] { id });
+        var clock = Stopwatch.StartNew();
+        request("A", true);
+        Check(started.WaitOne(2000), "worker did not start");
+        var thread = type.GetField("_thread", All).GetValue(worker);
+        Check(read("A") == null, "blocked query published prematurely");
+        double wait = clock.Elapsed.TotalMilliseconds;
+        Check(wait < 150, "network query blocked caller");
+        int ticks = 0;
+        while (clock.ElapsedMilliseconds < 240)
+        {
+            request("B", true);
+            Check(read("B") == null, "stale result after adapter switch");
+            ticks++;
+            Thread.Sleep(10);
+        }
+        object next = null;
+        while (clock.ElapsedMilliseconds < 3000 && (next = read("B")) == null) Thread.Sleep(2);
+        Check(next != null && next.GetType().GetField("Adapter", All).GetValue(next) == b && count == 2,
+            "worker failed to coalesce requests or isolate generation");
+        request(null, false);
+        Check(read(null) == null && thread == type.GetField("_thread", All).GetValue(worker), "worker duplication");
+        Check((bool)type.GetMethod("Shutdown", All).Invoke(worker, null) && !((Thread)thread).IsAlive, "worker exit");
+
+        var sampler = Create("deskmonitor.NetSampler", enumerate);
+        Func<object> sample = () => sampler.GetType().GetMethod("Sample").Invoke(sampler, new object[] { "B" });
+        Func<object, string> name = result => (string)result.GetType().GetField("Item3").GetValue(result);
+        sample();
+        clock.Restart();
+        b.Stats.Total = 100000;
+        Thread.Sleep(130);
+        var rates = sample();
+        double measured = (long)rates.GetType().GetField("Item1").GetValue(rates);
+        Check(Math.Abs(measured * clock.Elapsed.TotalSeconds - 100000) < 15000, "elapsed time normalization");
+        a.Online = b.Online = false;
+        Check(name(sample()) == "未连接", "did not disconnect");
+        b.Online = true;
+        int before = count;
+        for (int i=0; i<4; ++i) sample();
+        Check(before == count && name(sample()) == "B", "disconnect retry interval");
+        Console.WriteLine("PASS 350ms delayed query, caller {0:F2} ms, {1} unblocked ticks, single worker, stale rejection, elapsed rate and reconnect", wait, ticks);
+    }
+
+    static void CheckPersonalization()
+    {
+        var settings = TypeOf("deskmonitor.AppSettings");
+        var path = settings.GetField("<FilePath>k__BackingField", All);
+        string original = (string)path.GetValue(null);
+        string file = Path.Combine(Path.GetTempPath(), "desk-layout-" + Guid.NewGuid().ToString("N") + ".yaml");
+        try
+        {
+            path.SetValue(null, file);
+            File.WriteAllText(file, "compactLayout: true\nmodules:\n  cpu:\n    readingSize: 16\n");
+            dynamic saved = settings.GetMethod("Load").Invoke(null, null);
+            Check(saved.Modules["cpu"].ReadingSize == 16 && saved.BarProfiles == null, "old YAML fallback");
+            dynamic source = saved.Modules["cpu"];
+            source.Font = "Consolas";
+            source.Color = "#001122";
+            source.AlertColor = "#FF0000";
+            source.HeatThreshold = 60.0;
+            source.HeatBelow = true;
+            source.Threshold = 90.0;
+            var style = Create("deskmonitor.ModuleStyle", (object)source, false);
+            Func<double, bool, int> rgb = (n, heat) => (int)style.GetType().GetMethod("ResolveColor").Invoke(style, new object[] { n, heat });
+            Check(rgb(90, false) == 0x1122 && rgb(91, false) == 0xff0000 && rgb(60,true) == 0x1122
+                && rgb(59,true) == 0xff0000 && rgb(double.NaN,true) == 0x1122 && rgb(75, false) == 0x1122, "threshold units and boundaries");
+            dynamic target = Create("deskmonitor.ModulePreference");
+            target.Mark = "X"; target.ReadingSize = 10; target.IconSize = 20; target.Placement = "Half";
+            saved.Modules.Add("ram",target);
+            var display = Create("deskmonitor.MetricDisplay", null, 31);
+            var gpu = Create("deskmonitor.GpuBarOptions", Enum.Parse(TypeOf("deskmonitor.GpuTaskbarContent"),"Both"), -1, false);
+            Func<int,string> key = i => new[] { "cpu", "ram", "disk", "gpu", "network" }[i];
+            var order = new[] { 1, 0, 3, 4, 2 };
+            IDictionary widths = (IDictionary)Activator.CreateInstance(settings.GetProperty("Columns").PropertyType);
+            dynamic col = Create("deskmonitor.ColumnPreference");
+            col.Width = 96; col.Gap = 6; widths.Add(1,col);
+            Func<object> make = () => Create("deskmonitor.BarDraft", display, (object)saved.Modules, order, key, true, false, gpu, widths);
+            var initial = make();
+            TypeOf("deskmonitor.ModulePreference").GetMethod("Sync", All).Invoke((object)target,
+                new object[] { source, true, false, false, true });
+            Check(target.Font == source.Font && target.Mark == "X" && target.IconSize == 20 && target.Color == "#001122"
+                && target.Threshold == null && target.ReadingSize == 10, "batch copied unrelated properties");
+            var batch = make();
+            var history = Create("deskmonitor.BarHistory");
+            var record = history.GetType().GetMethod("Record");
+            record.Invoke(history, new object[] { initial, batch, null });
+            object gesture = new object();
+            target.IconSize = 22;
+            var mid = make();
+            record.Invoke(history, new object[] { batch, mid, gesture });
+            target.IconSize = 24;
+            var final = make();
+            record.Invoke(history, new object[] { mid, final, gesture });
+            Func<object,bool,object> step = (draft, redo) => history.GetType().GetMethod("Step").Invoke(history, new object[] { draft, redo });
+            Check(step(final,false)==batch && step(batch,false)==initial && step(initial,true)==batch && step(batch,true)==final, "step grouping");
+            var stress = TypeOf("deskmonitor.StressExample");
+            var sample = stress.GetMethod("Layout").Invoke(null, new[] { final });
+            Check(((int[])sample.GetType().GetField("Order").GetValue(sample)).Length == 8 &&
+                ((int[])final.GetType().GetField("Order").GetValue(final)).Length == 5 && File.ReadAllText(file).IndexOf("barProfiles")<0, "stress leaked");
+            var profile = TypeOf("deskmonitor.BarProfile").GetMethod("Capture", All).Invoke(null, new object[] { "Example", final, key });
+            var profiles = (IList)Activator.CreateInstance(settings.GetProperty("BarProfiles").PropertyType);
+            profiles.Add(profile);
+            final.GetType().GetProperty("Profiles").SetValue(final,profiles);
+            final.GetType().GetMethod("WriteTo").Invoke(final,new object[] { saved, Create("deskmonitor.PluginDisplayOrder") });
+            saved.Save();
+            dynamic loaded = settings.GetMethod("Load").Invoke(null,null);
+            object restored = loaded.BarProfiles[0];
+            object again = restored.GetType().GetMethod("Restore", All).Invoke(restored, new object[] { new[] {0,1,2,3,4},key,31 });
+            final.GetType().GetProperty("Profiles").SetValue(final,null);
+            Check((bool)final.GetType().GetMethod("SameAs").Invoke(final,new[] {again}), "profile YAML round trip");
+            Console.WriteLine("PASS old YAML, profile round trip, batch undo/redo, gesture grouping, stress isolation, threshold boundaries");
+        }
+        finally
+        {
+            path.SetValue(null,original);
+            File.Delete(file); File.Delete(file + ".tmp"); File.Delete(file + ".bad");
+        }
+    }
+
+    static void CheckShareInput()
+    {
+        var method = TypeOf("deskmonitor.ShareListener").GetMethod("Decode", All);
+        Func<string,string[]> decode = input => (string[])method.Invoke(null,new object[] { System.Text.Encoding.Unicode.GetBytes(input) });
+        Check(decode("C:\\A B.txt\0D:\\照片.jpg\0").Length == 2 && decode("..\\file\0")==null
+            && decode("C:\\missing")==null && decode("C:\\a:stream\0")==null && decode("\\\\.\\pipe\\test\0")==null, "Explorer paths");
+        foreach (string resource in new[] {"DeskMonitor.Share.dll", "Share.appxmanifest", "Share.png"})
+            using (var s = host.GetManifestResourceStream(resource)) Check(s!=null && s.Length>100, "missing embedded "+resource);
+        string name = "DeskMonitor.CheckFiles." + Guid.NewGuid().ToString("N");
+        var delivered = new TaskCompletionSource<string[]>();
+        using (var server = (IDisposable)Create("deskmonitor.ShareListener",
+            new Action<string[]>(items => delivered.TrySetResult(items)), name))
+        {
+            using (var client = new NamedPipeClientStream(".", name, PipeDirection.Out))
+            {
+                client.Connect(2000);
+                byte[] bytes = System.Text.Encoding.Unicode.GetBytes("C:\\A B.txt\0D:\\照片.jpg\0");
+                var header = BitConverter.GetBytes(bytes.Length);
+                client.Write(header, 0, 4);
+                client.Write(bytes, 0, 3);
+                client.Write(bytes, 3, bytes.Length-3);
+            }
+            Check(delivered.Task.Wait(3000) && delivered.Task.Result[1]=="D:\\照片.jpg","share pipe payload");
+        }
+        var asset = Create("deskmonitor.OfficialReleases+Asset");
+        asset.GetType().GetProperty("Label").SetValue(asset, "Sample | Sample description");
+        var package = Create("deskmonitor.OfficialReleases+Package","test",null,asset,new Version(1,0));
+        var plugin = Create("deskmonitor.OfficialReleases+Plugin","generic",package);
+        Check((string)Member(plugin,"Id")=="monitor.generic" && (string)Member(plugin,"Description")=="Sample description", "asset metadata");
+        asset.GetType().GetProperty("Label").SetValue(asset,"broken");
+        Check((string)Member(Create("deskmonitor.OfficialReleases+Plugin","generic",package),"Name")=="generic","old metadata fallback");
+        Console.WriteLine("PASS embedded shell command, pipe delivery, Unicode selection, invalid path rejection, generic repository metadata");
     }
 
     static void CheckMetricDisplay()
@@ -415,6 +614,52 @@ static class HostChecks
         int mouse = order[1], keyboard = order[2];
         Check(order[0] == transfer && key(mouse) == "item:monitor.peripheral-battery:mouse" && key(keyboard) == "item:monitor.peripheral-battery:keyboard",
             "Expand legacy battery key into independent device slots");
+        var prefs = (IDictionary)Activator.CreateInstance(TypeOf("deskmonitor.AppSettings").GetProperty("Modules").PropertyType);
+        dynamic reserve = Create("deskmonitor.ModulePreference");
+        reserve.KeepOffline = true;
+        prefs[key(mouse)] = reserve;
+        var activationType = TypeOf("deskmonitor.PluginActivation");
+        var sectionType = TypeOf("deskmonitor.PluginSection");
+        Func<string, object> buildOffline = mode =>
+        {
+            dynamic visibility = Create("deskmonitor.PluginPreference");
+            visibility.StatusMode = mode;
+            var active = Create("deskmonitor.PluginActivation", installed, null, owner, (object)visibility, 0);
+            activationType.GetMethod("WithDisplay", All).Invoke(active, new object[] { prefs });
+            var remaining = section(installed,new[] { "keyboard" });
+            return sectionType.GetMethod("WithActivation").Invoke(remaining, new object[] { active });
+        };
+        var disconnected = buildOffline(null);
+        var taskRows = (IList)Member(disconnected,"TaskbarRows");
+        Check(taskRows.Count==2 && (string)Member(taskRows[1],"Value")=="—" && Member(taskRows[1],"BatteryPercent")==null,
+            "offline slot leaked last value");
+        var packed = new[] { key(mouse), key(transfer), key(keyboard) };
+        sections.SetValue(disconnected,0);
+        observe(Create("deskmonitor.PluginSnapshot",(object)sections));
+        var offlineOrder = resolve(packed);
+        Check(offlineOrder[0]==mouse && offlineOrder[1]==transfer && offlineOrder[2]==keyboard, "placeholder reorder");
+        Check(((IList)Member(buildOffline("Hidden"),"TaskbarRows")).Count==0, "hidden plugin retained slots");
+        reserve.PluginStyle="Hidden";
+        Check(((IList)Member(buildOffline(null),"TaskbarRows")).Count==1, "hidden item retained placeholder");
+        reserve.PluginStyle=null;
+        sections.SetValue(devices,0);
+        observe(snapshot);
+        Check(resolve(packed)[0]==mouse && (string)Member(((IList)Member(devices,"TaskbarRows"))[0],"Value")=="65%", "reconnect failed");
+        dynamic activity = Create("deskmonitor.PluginPreference");
+        activity.StatusMode="Activity";
+        var sharingActivation = Create("deskmonitor.PluginActivation",sharing,null,transfer,(object)activity,0);
+        var idle = sectionType.GetMethod("WithActivation").Invoke(sections.GetValue(1),new[] {sharingActivation});
+        dynamic live = Create("MonitorPlugin.LiveReading");
+        live.Id="share"; live.State="receiving";
+        var receiving = sectionType.GetMethod("WithLiveStatus").Invoke(idle,new object[] {live});
+        Check((int)Member(idle,"OverlayRows")==0 && (int)Member(receiving,"OverlayRows")==1,
+            "activity did not surface hidden transfer");
+        var finished = sectionType.GetMethod("WithLiveStatus").Invoke(receiving,new object[]{null});
+        Check((int)Member(finished,"OverlayRows")==1,"missing completion hold");
+        activationType.GetField("_visibleUntil",All).SetValue(sharingActivation,0L);
+        var collapsed = sectionType.GetMethod("WithLiveStatus").Invoke(finished,new object[]{null});
+        Check((int)Member(collapsed,"OverlayRows")==0,"completion did not collapse");
+        Console.WriteLine("PASS offline placeholders, interleaved sharing, explicit hide, reconnect, activity hold");
         var window = TypeOf("deskmonitor.TaskbarWindow");
         var compute = window.GetMethod("ComputeModuleLayout", All);
         var gpu = Enum.Parse(TypeOf("deskmonitor.GpuTaskbarContent"), "Usage");
@@ -747,6 +992,395 @@ static class HostChecks
         }
     }
 
+    // A copy of this executable stands in for a panel that watches its owner PID.
+    static int SimulatePanel(string command, int owner)
+    {
+        string file = Assembly.GetExecutingAssembly().Location;
+        if (Path.GetFileName(file) != "test.plugin") return 2;
+        using (var broker = Process.GetProcessById(owner))
+        {
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(file), command), owner.ToString());
+            if (!broker.WaitForExit(10000)) return 1;
+            Thread.Sleep(650); // simulate plugin cleanup after the owner is already gone
+            return 0;
+        }
+    }
+
+    static void CheckPanelLifetime(string executable)
+    {
+        using (var user = WindowsIdentity.GetCurrent())
+            if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                Console.WriteLine("SKIP panel lifetime (requires unelevated worker)");
+                return;
+            }
+        var probe = TypeOf("deskmonitor.PluginProbe");
+        var sessions = (IDictionary)probe.GetField("Panels", All).GetValue(null);
+        var enabled = Array.CreateInstance(TypeOf("deskmonitor.InstalledPlugin"), 1);
+        var disabled = Array.CreateInstance(enabled.GetType().GetElementType(), 0);
+        var update = probe.GetMethod("SetEnabledPanels", All);
+        var drained = new ManualResetEventSlim();
+        var lifecycle = Create("deskmonitor.PluginLifecycle", new Action(() => drained.Set()));
+        var reconcile = lifecycle.GetType().GetMethod("Reconcile", All);
+        var desired = Array.CreateInstance(TypeOf("deskmonitor.PluginActivation"), 1);
+        var none = Array.CreateInstance(desired.GetType().GetElementType(), 0);
+        dynamic manifest = Create("MonitorPlugin.Manifest");
+        manifest.Id = "test.panel";
+        manifest.Version = "1.0.0";
+        manifest.LiveStatus = true;
+        manifest.DevicePanel = manifest.PanelSettings = true;
+        string id = Guid.NewGuid().ToString("N");
+        string root = Path.Combine(Path.GetTempPath(), "deskmonitor-panel-" + id);
+        string file = Path.Combine(root, "test.plugin");
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.Copy(Assembly.GetExecutingAssembly().Location, file);
+            Func<object> scan = () => Create("deskmonitor.InstalledPlugin", (object)manifest, file, true);
+            enabled.SetValue(scan(), 0);
+            desired.SetValue(Create("deskmonitor.PluginActivation", enabled.GetValue(0), null, 5, null, 0), 0);
+            reconcile.Invoke(lifecycle, new object[] { desired });
+            object session = sessions["test.panel"];
+            string path = "x" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(file));
+            using (var pipe = new NamedPipeServerStream("DeskMonitor.Plugin." + id, PipeDirection.InOut,
+                1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+            using (var broker = Process.Start(new ProcessStartInfo(Path.GetFullPath(executable),
+                "--monitor-plugin-probe " + id + " " + path + " x panels") { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                Check(pipe.WaitForConnectionAsync().Wait(5000), "Panel broker connect");
+                // Substitute the connected pipe to avoid requiring Explorer in CI.
+                session.GetType().GetField("_pipe", All).SetValue(session, pipe);
+                foreach (string command in new[] { "--configure", "--panel" })
+                {
+                    enabled.SetValue(scan(), 0);
+                    reconcile.Invoke(lifecycle, new object[] { desired });
+                    Check(sessions["test.panel"] == session, "Rescan lost owner");
+                    string method = command == "--configure" ? "OpenSettingsPanelAsync" : "OpenPanelAsync";
+                    var launch = (Task)probe.GetMethod(method).Invoke(null, new[] { enabled.GetValue(0) });
+                    Check(launch.Wait(5000), "Panel launch reply");
+                    string marker = Path.Combine(root, command);
+                    Check(SpinWait.SpinUntil(() =>
+                    {
+                        try { return File.ReadAllText(marker) == broker.Id.ToString(); }
+                        catch (IOException) { return false; }
+                    }, 5000), "Wrong panel owner " + command);
+                }
+                var lifetime = (CancellationToken)desired.GetValue(0).GetType().GetProperty("Lifetime", All).GetValue(desired.GetValue(0));
+                reconcile.Invoke(lifecycle, new object[] { none });
+                Check(lifetime.IsCancellationRequested, "Disable did not cancel outstanding polls");
+                Check(((Array)reconcile.Invoke(lifecycle, new object[] { desired })).Length == 0,
+                    "Rapid reenable bypassed pending panel shutdown");
+                Check(sessions.Count == 0 && broker.WaitForExit(5000), "Disable leaked panel owner");
+                try
+                {
+                    probe.GetMethod("OpenSettingsPanelAsync").Invoke(null, new[] { enabled.GetValue(0) });
+                    throw new InvalidOperationException("Stale view restarted a disabled panel");
+                }
+                catch (TargetInvocationException ex)
+                {
+                    Check(ex.InnerException.GetType().Name == "Failure", "Unexpected stale panel failure");
+                }
+                Check(drained.Wait(5000), "Did not observe file release");
+                Check(lifecycle.GetType().GetMethod("Status", All).Invoke(lifecycle, new object[] { "test.panel" }) == null,
+                    "Unexpected shutdown failure");
+                File.Delete(file);
+            }
+            Console.WriteLine("PASS panel owner reuse, disable, broker exit and plugin file deletion");
+        }
+        finally
+        {
+            ((IDisposable)lifecycle).Dispose();
+            drained.Dispose();
+            update.Invoke(null, new object[] { disabled });
+            File.Delete(Path.Combine(root, "--panel"));
+            File.Delete(Path.Combine(root, "--configure"));
+            File.Delete(file);
+            Directory.Delete(root);
+        }
+    }
+
+    static void WritePackage(string file, string version, bool incompatible, string extra = "", bool live = true)
+    {
+        string manifest = "{\"apiVersion\":1,\"id\":\"test.inventory\",\"name\":\"Fixture\",\"intervalSeconds\":30,"
+            + (live ? "\"liveStatus\":true," : "") + "\"version\":\"" + version + "\""
+            + (incompatible ? ",\"minHostVersion\":\"999.0.0\"" : "") + extra + "}";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(manifest);
+        using (var writer = new BinaryWriter(File.Create(file)))
+        {
+            writer.Write(new byte[] { 77, 90, 0, 0 });
+            writer.Write(bytes);
+            writer.Write(bytes.Length);
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("DeskMonitorPlugin1"));
+        }
+    }
+
+    static object Member(object value, string name)
+    {
+        return value.GetType().GetProperty(name, All).GetValue(value);
+    }
+
+    static void CheckFileShareCapability()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            const string panel = ",\"devicePanel\":true,\"panelSettings\":true";
+            const string share = ",\"fileShare\":true";
+            var read = TypeOf("deskmonitor.PluginCatalog").GetMethod("ReadSingleFile", All);
+            Func<object> load = () => Create("deskmonitor.InstalledPlugin",
+                read.Invoke(null, new object[] { file, true }), file, true);
+            dynamic pref = Create("deskmonitor.PluginPreference");
+            pref.Id = "test.inventory";
+            pref.Enabled = true;
+            pref.Explorer = true;
+            var allows = TypeOf("deskmonitor.InstalledPlugin").GetMethod("AllowsExplorerShare", All);
+            Func<object, bool> allowed = p => (bool)allows.Invoke(p, new object[] { pref });
+            foreach (string extra in new[] { panel, panel + ",\"fileShare\":false",
+                panel + ",\"requiredCapabilities\":[\"fileShare\"]" })
+            {
+                WritePackage(file, "1.0.0", false, extra);
+                object legacy = load();
+                Check(Member(legacy, "Incompatible") == null && !allowed(legacy), "Panel implied file sharing");
+            }
+            WritePackage(file, "1.0.0", false, share);
+            Check(Member(load(), "Incompatible") != null, "File sharing without recipient panel");
+            WritePackage(file, "1.0.0", false, panel + share, false);
+            Check(Member(load(), "Incompatible") != null, "File sharing without live status");
+            WritePackage(file, "1.0.0", true, panel + share);
+            Check(!allowed(load()), "Incompatible file sharing");
+            WritePackage(file, "1.0.0", false, panel + share);
+            var plugin = load();
+            Check(allowed(plugin) && !(bool)allows.Invoke(plugin, new object[] { null }), "Explicit user opt-in");
+            pref.Explorer = null;
+            Check(!allowed(plugin), "Enabled by default");
+            pref.Explorer = true;
+            pref.Enabled = false;
+            Check(!allowed(plugin), "Disabled plugin offered");
+            pref.Enabled = true;
+            pref.Id = "test.other";
+            Check(!allowed(plugin), "Preference leaked across plugins");
+            var changed = load();
+            dynamic manifest = Member(changed, "Manifest");
+            manifest.FileShare = false;
+            Check(!(bool)plugin.GetType().GetMethod("SameFile").Invoke(plugin, new[] { changed }),
+                "Manifest capability change did not invalidate old session");
+            CheckPanelShortcuts(plugin, changed);
+            Console.WriteLine("PASS file share manifest, preference and dynamic shortcut gates");
+        }
+        finally { File.Delete(file); }
+    }
+
+    static void CheckPanelShortcuts(object plugin, object other)
+    {
+        dynamic action = Create("MonitorPlugin.PanelAction");
+        action.Id = "test.custom";
+        action.Label = "Example";
+        dynamic setting = Create("MonitorPlugin.PanelSetting");
+        var actions = Array.CreateInstance(TypeOf("MonitorPlugin.PanelAction"), 1);
+        actions.SetValue((object)action, 0);
+        setting.Actions = (dynamic)actions;
+        var settings = Array.CreateInstance(TypeOf("MonitorPlugin.PanelSetting"), 1);
+        settings.SetValue((object)setting, 0);
+        dynamic panel = Create("MonitorPlugin.DevicePanelState");
+        panel.Settings = (dynamic)settings;
+        dynamic live = Create("MonitorPlugin.LiveReading");
+        live.Panel = panel;
+        var activation = Create("deskmonitor.PluginActivation", plugin, null, 5, null, 0);
+        var section = Create("deskmonitor.PluginSection", activation, "", null, null, (object)live);
+        var list = section.GetType().GetMethod("ShortcutActions", All);
+        Func<object, bool> visible = file =>
+            ((IEnumerable)list.Invoke(section, new[] { file })).GetEnumerator().MoveNext();
+        Check(!visible(plugin), "Implicit shortcut");
+        var protocol = TypeOf("MonitorPlugin.Protocol");
+        var type = TypeOf("MonitorPlugin.DevicePanelState");
+        Func<object> roundTrip = () =>
+        {
+            using (var data = new MemoryStream())
+            {
+                protocol.GetMethod("Write", All).MakeGenericMethod(type).Invoke(null, new object[] { data, panel });
+                data.Position = 0;
+                return Member(protocol.GetMethod("Read", All).MakeGenericMethod(type).Invoke(null, new object[] { data }), "Settings");
+            }
+        };
+        var before = roundTrip();
+        action.Shortcut = true;
+        var after = roundTrip();
+        var match = section.GetType().GetMethod("SettingsMatch", All);
+        Check((bool)match.Invoke(null, new object[] { settings, after }) &&
+            !(bool)match.Invoke(null, new[] { before, after }), "Shortcut change lost during live update");
+        Check(visible(plugin) && !visible(other), "Explicit shortcut bound to wrong file");
+        setting.Locked = true;
+        Check(!visible(plugin), "Locked shortcut");
+        setting.Locked = false;
+        action.Shortcut = false;
+        Check(!visible(plugin), "Revoked shortcut");
+    }
+
+    static void CheckTransferHandoff(Func<Array> inventory, object old)
+    {
+        var control = Create("deskmonitor.PluginLifecycle", new Action(() => { }));
+        using ((IDisposable)control)
+        {
+            var desired = Array.CreateInstance(TypeOf("deskmonitor.PluginActivation"), 1);
+            desired.SetValue(Create("deskmonitor.PluginActivation", old, null, 5, null, 0), 0);
+            control.GetType().GetMethod("Reconcile", All).Invoke(control, new object[] { desired });
+            var defer = control.GetType().GetMethod("DeferTransfers", All);
+            using (dynamic writer = Create("MonitorPlugin.LiveReadingPublisher", "test.inventory"))
+            {
+                dynamic live = Create("MonitorPlugin.LiveReading");
+                live.Id = "share";
+                live.Value = "1";
+                foreach (string state in new[] { "sending", "receiving", "ready" })
+                {
+                    live.State = state;
+                    writer.Publish(live);
+                    var groups = inventory();
+                    defer.Invoke(control, new object[] { groups });
+                    var group = groups.GetValue(0);
+                    Check((Member(group, "Pending") == null) == (state == "ready"), "Wrong transfer deferral");
+                    Check((string)Member(Member(group, "Selected"), "FileName") ==
+                        (state == "ready" ? "a.plugin" : "old.plugin"), "Transfer lost the active file");
+                }
+            }
+            Console.WriteLine("PASS external update waits for sending and receiving to finish");
+        }
+    }
+
+    static void CheckReleaseContention(object file)
+    {
+        var control = Create("deskmonitor.PluginLifecycle", new Action(() => { }));
+        using ((IDisposable)control)
+        {
+            var files = Array.CreateInstance(file.GetType(), 1);
+            files.SetValue(file, 0);
+            bool changed = false, saved = false;
+            Func<Task> change = () => (Task)control.GetType().GetMethod("ChangeAsync", All).Invoke(control,
+                new object[] { "test.inventory", files, true, new Action(() => changed = true),
+                    new Action(() => { }), new Action(() => saved = true) });
+            using (File.Open((string)Member(file, "Exe"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var pending = change();
+                Check(Task.WhenAny(pending, Task.Delay(14000)).Result == pending && pending.IsFaulted
+                    && pending.Exception.GetBaseException() is IOException, "External lock did not time out");
+                Check(!changed && !saved && !(bool)Member(control, "Busy"), "Failed lock changed disk or preferences");
+            }
+            Check(change().Wait(3000) && changed && saved, "Retry after release failed");
+            Console.WriteLine("PASS external lock timeout preserves files and settings, retry succeeds");
+        }
+    }
+
+    static void CheckPluginInventory()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "deskmonitor-files-" + Guid.NewGuid().ToString("N"));
+        string plugins = Path.Combine(root, "plugins");
+        Directory.CreateDirectory(plugins);
+        try
+        {
+            var catalog = Create("deskmonitor.PluginCatalog", plugins);
+            var pref = Create("deskmonitor.PluginPreference");
+            pref.GetType().GetProperty("Id").SetValue(pref, "test.inventory");
+            var prefs = Array.CreateInstance(pref.GetType(), 1);
+            prefs.SetValue(pref, 0);
+            Func<Array> list = () => (Array)catalog.GetType().GetMethod("Inventory", All).Invoke(catalog, new object[] { prefs });
+            Func<object> scan = () => list().GetValue(0);
+            Func<string> selected = () => (string)Member(Member(scan(), "Selected"), "FileName");
+            Func<object, object> prepare = source => catalog.GetType().GetMethod("Prepare", All)
+                .Invoke(catalog, new[] { source, null });
+            Action<object, object> commit = (package, expected) => catalog.GetType().GetMethod("Commit", All)
+                .Invoke(catalog, new[] { package, expected });
+            Action<object, Array> remove = (expected, targets) => catalog.GetType().GetMethod("RemoveFiles", All)
+                .Invoke(catalog, new object[] { expected, targets });
+            Action<Action> rejects = action =>
+            {
+                try { action(); }
+                catch (TargetInvocationException e)
+                {
+                    if (e.InnerException is InvalidOperationException || e.InnerException is IOException
+                        || e.InnerException is InvalidDataException || e.InnerException is UnauthorizedAccessException) return;
+                    throw;
+                }
+                throw new InvalidOperationException("Expected plugin change to fail");
+            };
+            string old = Path.Combine(plugins, "old.plugin");
+            string first = Path.Combine(plugins, "a.plugin");
+            string second = Path.Combine(plugins, "b.plugin");
+            string future = Path.Combine(plugins, "future.plugin");
+            WritePackage(old, "0.9.0", false);
+            WritePackage(first, "0.10.0", false, ",\"devicePanel\":true,\"fileShare\":true");
+            File.Copy(first, second);
+            WritePackage(future, "3.0.0", true);
+            var files = (Array)Member(scan(), "Files");
+            Check(list().Length == 1 && files.Length == 4 && selected() == "a.plugin",
+                "Wrong duplicate tie break or incompatible selection");
+            Check((bool)Member(Member(scan(), "Selected"), "SupportsFileShare"), "Sharing missing on selected version");
+            CheckTransferHandoff(list, files.GetValue(3));
+            CheckReleaseContention(files.GetValue(3));
+            var select = TypeOf("deskmonitor.PluginGroup").GetMethod("Select", All);
+            select.Invoke(null, new[] { pref, files.GetValue(3) });
+            Check(selected() == "old.plugin", "Explicit downgrade lost");
+            Check(!(bool)Member(Member(scan(), "Selected"), "SupportsFileShare"), "Share leaked into old version");
+            WritePackage(old, "0.8.0", false);
+            Check(selected() == "a.plugin", "Pin followed different file version");
+            select.Invoke(null, new[] { pref, null });
+            using (var duplicate = (IDisposable)prepare(second))
+                rejects(() => commit(duplicate, scan()));
+
+            var stale = scan();
+            File.Delete(second);
+            rejects(() => remove(stale, files));
+            Check(File.Exists(first), "Stale inventory removed a file");
+            var group = scan();
+            using (File.Open(old, FileMode.Open, FileAccess.Read, FileShare.Read))
+                rejects(() => remove(group, (Array)Member(group, "Files")));
+            Check(File.Exists(first) && File.Exists(old) && File.Exists(future), "Partial removal not rolled back");
+
+            string update = Path.Combine(root, "update.plugin");
+            WritePackage(update, "1.0.0", false);
+            using (var package = (IDisposable)prepare(update))
+            {
+                string stage = (string)package.GetType().GetField("Path", All).GetValue(package);
+                WritePackage(stage, "1.0.1", false);
+                rejects(() => commit(package, scan()));
+                Check(selected() == "a.plugin" && File.Exists(first), "Failed install lost original file");
+            }
+            using (var package = (IDisposable)prepare(update)) commit(package, scan());
+            Check(selected() == "plugin-test.inventory.plugin" && !File.Exists(first)
+                && Directory.GetFiles(plugins, ".backup-*").Length == 1, "Missing update backup or replacement");
+            WritePackage(update, "1.1.0", false);
+            using (var package = (IDisposable)prepare(update)) commit(package, scan());
+            Check((string)Member(Member(Member(scan(), "Selected"), "Manifest"), "Version") == "1.1.0",
+                "In-place replacement failed");
+
+            group = scan();
+            var current = Array.CreateInstance(TypeOf("deskmonitor.InstalledPlugin"), 1);
+            current.SetValue(Member(group, "Selected"), 0);
+            remove(group, current);
+            Check(selected() == "old.plugin", "Current removal did not select next compatible version");
+            group = scan();
+            remove(group, (Array)Member(group, "Files"));
+            Check(list().Length == 0 && Directory.GetFiles(plugins, ".removed-*").Length == 3,
+                "Remove-all left a selectable copy");
+            var removed = (IEnumerable)catalog.GetType().GetMethod("Removed", All).Invoke(catalog, null);
+            var copies = new ArrayList();
+            foreach (object item in removed) copies.Add(item);
+            Check(copies.Count == 3, "missing removed files");
+            var restore = catalog.GetType().GetMethod("ChangeRemoved", All);
+            restore.Invoke(catalog, new object[] { copies[0], null, true });
+            Check(list().Length == 1 && Directory.GetFiles(plugins, ".removed-*").Length == 2, "restore backup");
+            rejects(() => restore.Invoke(catalog, new object[] { copies[1], null, true }));
+            Check(Directory.GetFiles(plugins, ".removed-*").Length == 2, "stale restore lost backup");
+            Console.WriteLine("PASS removed inventory, recovery and stale recovery protection");
+            Console.WriteLine("PASS version ordering, duplicates, pinning, compatibility, stale inventory, rollback, upgrades and removals");
+        }
+        finally
+        {
+            foreach (string file in Directory.GetFiles(plugins)) File.Delete(file);
+            Directory.Delete(plugins);
+            File.Delete(Path.Combine(root, "update.plugin"));
+            Directory.Delete(root);
+        }
+    }
+
     static void CheckBrokerCancellation()
     {
         var receive = TypeOf("deskmonitor.PluginProbe").GetMethod("ReceiveAsync", All);
@@ -884,6 +1518,8 @@ static class HostChecks
     {
         try
         {
+            if (args.Length == 2 && (args[0] == "--configure" || args[0] == "--panel"))
+                return SimulatePanel(args[0], int.Parse(args[1]));
             host = Assembly.Load(File.ReadAllBytes(args[0]));
             if (args.Length == 2 && args[1] == "--desktop-upgrade")
             {
@@ -901,7 +1537,13 @@ static class HostChecks
             CheckModules();
             CheckTightMetrics();
             CheckBarDraft();
+            CheckPersonalization();
+            CheckShareInput();
+            CheckFileShareCapability();
+            CheckNetWorker();
             CheckBrokerCancellation();
+            CheckPanelLifetime(args[0]);
+            CheckPluginInventory();
             CheckUpdateAccess(args[0], false);
             CheckLive();
             CheckDeviceOrder(args[0]);

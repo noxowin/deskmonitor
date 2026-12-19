@@ -6,13 +6,15 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using MonitorPlugin;
 
 namespace deskmonitor
 {
     internal sealed class InstalledPlugin
     {
+        internal static InstalledPlugin Example(string id, bool battery) =>
+            new InstalledPlugin(new Manifest { Id = id, Name = id, Version = "1.0.0", MultiDisplayItems = battery, BatteryPanel = battery });
+        private InstalledPlugin(Manifest example) { Manifest = example; }
         public InstalledPlugin(Manifest manifest, string location, bool singleFile)
         {
             Manifest = manifest;
@@ -20,6 +22,8 @@ namespace deskmonitor
             SingleFile = singleFile;
             LastWriteTimeUtc = File.GetLastWriteTimeUtc(Exe);
             FileLength = new FileInfo(Exe).Length;
+            try { PluginCatalog.CheckCompatibility(manifest); }
+            catch (InvalidDataException ex) { Incompatible = ex.Message; }
         }
 
         public Manifest Manifest { get; }
@@ -29,16 +33,25 @@ namespace deskmonitor
         public string Name => Manifest.Name;
         public DateTime LastWriteTimeUtc { get; }
         public long FileLength { get; }
+        public string Incompatible { get; }
+        public string FileName => Path.GetFileName(Location);
+        public Version Version => Version.Parse(Manifest.Version);
+        public bool SupportsFileShare => Incompatible == null && Manifest.FileShare && Manifest.DevicePanel && Manifest.LiveStatus;
 
-        public bool SameFile(InstalledPlugin other) => Exe == other.Exe
+        internal bool AllowsExplorerShare(PluginPreference preference) =>
+            SupportsFileShare && preference != null && preference.Id == Manifest.Id && preference.Enabled && preference.Explorer == true;
+
+        public bool SameFile(InstalledPlugin other) => other != null && Exe == other.Exe
+            && Manifest.Id == other.Manifest.Id && Incompatible == other.Incompatible
             && Manifest.Version == other.Manifest.Version && LastWriteTimeUtc == other.LastWriteTimeUtc
             && FileLength == other.FileLength && Name == other.Name
             && Manifest.IntervalSeconds == other.Manifest.IntervalSeconds && Manifest.LiveStatus == other.Manifest.LiveStatus
             && Manifest.MultiDisplayItems == other.Manifest.MultiDisplayItems && Manifest.BatteryPanel == other.Manifest.BatteryPanel
-            && Manifest.DevicePanel == other.Manifest.DevicePanel && Manifest.PanelSettings == other.Manifest.PanelSettings;
+            && Manifest.DevicePanel == other.Manifest.DevicePanel && Manifest.PanelSettings == other.Manifest.PanelSettings
+            && Manifest.FileShare == other.Manifest.FileShare;
     }
 
-    internal sealed class PluginCatalog
+    internal sealed partial class PluginCatalog
     {
         internal const string Executable = "plugin.exe";
         internal const string SingleFileExtension = ".plugin";
@@ -62,14 +75,14 @@ namespace deskmonitor
             RejectReparsePoint(_root);
         }
 
-        public IReadOnlyList<InstalledPlugin> List()
+        internal IReadOnlyList<InstalledPlugin> Scan()
         {
             var found = new List<InstalledPlugin>();
             if (!Directory.Exists(_root)) return found;
             RejectReparsePoint(_root);
             foreach (string file in Directory.EnumerateFiles(_root).Where(IsSingleFile))
             {
-                try { found.Add(new InstalledPlugin(ReadSingleFile(file), file, singleFile: true)); }
+                try { found.Add(new InstalledPlugin(ReadSingleFile(file, true), file, singleFile: true)); }
                 catch (Exception ex) when (IsCatalogError(ex))
                 {
                     Logger.WarnOnce(file, "读取单文件插件失败", ex);
@@ -85,7 +98,7 @@ namespace deskmonitor
                     RejectReparsePoint(manifest);
                     RejectReparsePoint(executable);
                     var definition = ReadManifest(ManifestFile, () => File.OpenRead(manifest),
-                        new FileInfo(manifest).Length);
+                        new FileInfo(manifest).Length, true);
                     if (!string.Equals(Path.GetFileName(directory), FolderName(definition.Id), StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("插件目录与 ID 不匹配");
                     found.Add(new InstalledPlugin(definition, directory, singleFile: false));
@@ -95,71 +108,16 @@ namespace deskmonitor
                     Logger.WarnOnce(directory, "读取插件清单失败", ex);
                 }
             }
-            return found.GroupBy(plugin => plugin.Manifest.Id, StringComparer.Ordinal)
-                .Select(group => group.OrderByDescending(plugin => plugin.SingleFile)
-                    .ThenByDescending(plugin => Version.Parse(plugin.Manifest.Version))
-                    .ThenBy(plugin => plugin.Location, StringComparer.OrdinalIgnoreCase).First())
-                .OrderBy(plugin => plugin.Name, StringComparer.CurrentCulture)
-                .ThenBy(plugin => plugin.Manifest.Id, StringComparer.Ordinal).ToArray();
+            return found;
         }
 
-        public InstalledPlugin Install(string path)
-        {
-            if (IsSingleFile(path)) return InstallSingleFile(path);
-            if (string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
-                return InstallLegacyZip(path);
-            throw new InvalidDataException("请选择 .plugin 或旧版 ZIP 插件");
-        }
+        internal PluginGroup[] Inventory(IEnumerable<PluginPreference> preferences) =>
+            Scan().GroupBy(plugin => plugin.Manifest.Id, StringComparer.Ordinal)
+                .Select(group => new PluginGroup(group, preferences.FirstOrDefault(p => p?.Id == group.Key)))
+                .OrderBy(group => group.Display.Name, StringComparer.CurrentCulture)
+                .ThenBy(group => group.Id, StringComparer.Ordinal).ToArray();
 
-        internal InstalledPlugin InstallOfficial(string path, string id, Version version, string hash)
-        {
-            for (int attempt = 0; ; attempt++)
-            {
-                try { return InstallSingleFile(path, id, version, hash); }
-                catch (IOException ex) when (attempt < 8 && ((ex.HResult & 0xffff) == 32 || (ex.HResult & 0xffff) == 33))
-                {
-                    // A running poll can briefly hold the plugin executable open.
-                    Thread.Sleep(250);
-                }
-            }
-        }
-
-        private InstalledPlugin InstallSingleFile(string path, string id = null, Version version = null, string hash = null)
-        {
-            var manifest = ReadSingleFile(path);
-            if (id != null && (manifest.Id != id || Version.Parse(manifest.Version) != version))
-                throw new InvalidDataException("插件清单与官方发布的 ID 或版本不符。");
-            EnsureRoot();
-            string target = Path.Combine(_root, FolderName(manifest.Id) + SingleFileExtension);
-            if (id == null && string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), _root, StringComparison.OrdinalIgnoreCase))
-                return new InstalledPlugin(manifest, Path.GetFullPath(path), singleFile: true);
-
-            string staging = Path.Combine(_root, ".install-" + Guid.NewGuid().ToString("N"));
-            try
-            {
-                File.Copy(path, staging, overwrite: false);
-                var copied = ReadSingleFile(staging);
-                if (copied.Id != manifest.Id) throw new InvalidDataException("导入期间插件 ID 发生变化");
-                if (id != null)
-                {
-                    OfficialReleases.VerifySha256(staging, hash);
-                    var installed = List().FirstOrDefault(plugin => plugin.Manifest.Id == id);
-                    if (installed != null && Version.Parse(installed.Manifest.Version) >= version)
-                        throw new InvalidOperationException("已安装相同或更新的插件版本。");
-                    if (installed?.SingleFile == true) target = installed.Location;
-                }
-                if (File.Exists(target))
-                {
-                    RejectReparsePoint(target);
-                    File.Replace(staging, target, null);
-                }
-                else File.Move(staging, target);
-                return new InstalledPlugin(copied, target, singleFile: true);
-            }
-            finally { File.Delete(staging); }
-        }
-
-        private static Manifest ReadSingleFile(string path)
+        private static Manifest ReadSingleFile(string path, bool inventory = false)
         {
             RejectReparsePoint(path);
             using (var stream = File.OpenRead(path))
@@ -178,58 +136,8 @@ namespace deskmonitor
                 stream.Seek(-trailerLength - length, SeekOrigin.End);
                 byte[] manifest = reader.ReadBytes(length);
                 if (manifest.Length != length) throw new EndOfStreamException();
-                return ReadManifest(ManifestFile, () => new MemoryStream(manifest, writable: false), length);
+                return ReadManifest(ManifestFile, () => new MemoryStream(manifest, writable: false), length, inventory);
             }
-        }
-
-        private InstalledPlugin InstallLegacyZip(string path)
-        {
-            using (var zip = ZipFile.OpenRead(path))
-            {
-                var metadata = FindEntry(zip, ManifestFile);
-                var manifest = ReadManifest(ManifestFile, metadata.Open, metadata.Length);
-                var binary = FindEntry(zip, Executable);
-                if (binary.Length < 2 || binary.Length > MaxProgramBytes)
-                    throw new InvalidDataException("plugin.exe 大小超出支持范围");
-                using (var header = binary.Open())
-                    if (header.ReadByte() != 'M' || header.ReadByte() != 'Z')
-                        throw new InvalidDataException("plugin.exe 必须是 Windows 可执行文件");
-
-                EnsureRoot();
-                string target = Path.Combine(_root, FolderName(manifest.Id));
-                if (Directory.Exists(target)) throw new InvalidDataException("此插件已安装");
-                string staging = Path.Combine(_root, ".install-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
-                try
-                {
-                    CopyEntry(metadata, staging, MaxManifestBytes);
-                    CopyEntry(binary, staging, MaxProgramBytes);
-                    Directory.Move(staging, target);
-                }
-                finally
-                {
-                    if (Directory.Exists(staging))
-                    {
-                        File.Delete(Path.Combine(staging, ManifestFile));
-                        File.Delete(Path.Combine(staging, Executable));
-                        Directory.Delete(staging);
-                    }
-                }
-                return new InstalledPlugin(manifest, target, singleFile: false);
-            }
-        }
-
-        public void Remove(InstalledPlugin plugin)
-        {
-            RejectReparsePoint(_root);
-            string location = Path.GetFullPath(plugin.Location);
-            if (!string.Equals(Path.GetDirectoryName(location), _root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("插件文件应位于插件目录中");
-            RejectReparsePoint(location);
-            // Move out of discovery in one operation and retain the files for recovery.
-            string destination = Path.Combine(_root, ".removed-" + Guid.NewGuid().ToString("N"));
-            if (plugin.SingleFile) File.Move(location, destination);
-            else Directory.Move(location, destination);
         }
 
         private static bool IsCatalogError(Exception ex) => ex is IOException || ex is UnauthorizedAccessException
@@ -237,7 +145,7 @@ namespace deskmonitor
 
         private static string FolderName(string id) => "plugin-" + id;
 
-        private static Manifest ReadManifest(string name, Func<Stream> open, long length)
+        private static Manifest ReadManifest(string name, Func<Stream> open, long length, bool inventory = false)
         {
             if (length <= 0 || length > MaxManifestBytes)
                 throw new InvalidDataException(name + " 大小无效");
@@ -252,7 +160,7 @@ namespace deskmonitor
                 || (manifest.OpenLabel != null && (string.IsNullOrWhiteSpace(manifest.OpenLabel) || manifest.OpenLabel.Length > 60))
                 || manifest.InputFileName != null && !InputFile.IsMatch(manifest.InputFileName))
                 throw new InvalidDataException(name + " 字段无效");
-            CheckCompatibility(manifest);
+            if (!inventory) CheckCompatibility(manifest);
             return manifest;
         }
 
@@ -260,6 +168,8 @@ namespace deskmonitor
         {
             if (manifest.DevicePanel && manifest.BatteryPanel)
                 throw new InvalidDataException("插件清单只能选择一种详情面板。");
+            if (manifest.FileShare && !manifest.DevicePanel)
+                throw new InvalidDataException("fileShare 需要 devicePanel 以选择接收设备并确认发送。");
             if (manifest.MinHostVersion != null)
             {
                 if (!Version.TryParse(manifest.MinHostVersion, out var minimum))
@@ -276,6 +186,7 @@ namespace deskmonitor
                     case "iconOnly":
                     case "liveStatus":
                     case "devicePanel":
+                    case "fileShare":
                     case "panelSettings":
                     case "deviceSymbols":
                     case "multiDisplayItems":

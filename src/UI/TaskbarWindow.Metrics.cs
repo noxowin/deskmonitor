@@ -8,12 +8,72 @@ namespace deskmonitor
         private static void DrawMetricRows(IComObject<ID2D1DeviceContext> ctx, RenderState s,
             OverlayLayout layout, float top, float mid, float bottom)
         {
+            try { DrawColoredRows(ctx, s, layout, top, mid, bottom); }
+            finally { s.Ink(null); }
+        }
+
+        private sealed partial class RenderState
+        {
+            private int? _ink;
+            public uint? CustomColorRef => _ink is int n ?
+                (uint)((n >> 16) | (n & 0xff00) | ((n & 255) << 16)) : (uint?)null;
+            public void Ink(int? rgb)
+            {
+                if (_ink == rgb) return;
+                _ink = rgb;
+                if (!rgb.HasValue)
+                {
+                    float baseTone = LightTaskbar ? 0f : 1f;
+                    SetBrushColor(TextBrush, baseTone, 1);
+                    SetBrushColor(LabelBrush, baseTone, 0.7f);
+                    return;
+                }
+                uint color = CustomColorRef.Value;
+                SetBrushColor(TextBrush, color);
+                SetBrushColor(LabelBrush, color);
+            }
+
+            public void ReadingInk(int slot, bool secondary = false)
+            {
+                bool heat = slot == 3 && secondary;
+                double value = slot switch
+                {
+                    0 => Snapshot.CpuPercent,
+                    1 => Snapshot.RamPercent,
+                    2 => Snapshot.DiskPercent,
+                    3 when heat => IsDraft ? PreviewGpu.Temperature(Snapshot.Gpus) :
+                        Snapshot.GpuTempValid ? Snapshot.GpuTempCelsius : double.NaN,
+                    3 => Snapshot.GpuAvailable ? Snapshot.GpuPercent : double.NaN,
+                    4 when !string.IsNullOrEmpty(Snapshot.NetAdapterName) && Snapshot.NetAdapterName != "未连接" =>
+                        (secondary ? Snapshot.NetDownBytesPerSec : Snapshot.NetUpBytesPerSec) / 1048576d,
+                    _ => double.NaN
+                };
+                var style = Modules.For(slot);
+                Ink(style.ResolveColor(style.IconOnly ? double.NaN : value, heat));
+            }
+        }
+
+        private static void DrawColoredRows(IComObject<ID2D1DeviceContext> ctx, RenderState s,
+            OverlayLayout layout, float top, float mid, float bottom)
+        {
             float inset = RowInset(layout.Compact);
+            bool Icon(int slot, D2D_RECT_F cell)
+            {
+                var style = s.Modules.For(slot);
+                if (!style.IconOnly) return false;
+                s.UseFont(slot);
+                s.ReadingInk(slot);
+                if (style.Mark != null) DrawModuleMark(ctx, s, style.Mark, cell, cell.right - cell.left, true);
+                else DrawMetricIcon(ctx, s, MetricIcons.For(slot), cell, cell.right - cell.left, true);
+                return true;
+            }
             void Single(int slot, string value)
             {
                 int pos = slot == 3 && layout.TempPos >= 0 ? layout.TempPos : layout.PositionOf(slot);
                 if (!TryPosRect(layout, top, mid, bottom, pos, out var cell)) return;
+                if (Icon(slot, cell)) return;
                 s.UseFont(slot);
+                s.ReadingInk(slot, slot == 3 && layout.GpuContent == GpuTaskbarContent.Temperature);
                 if (slot != 3 && layout.RingEnabled(slot))
                 {
                     double percent = slot == 0 ? s.Snapshot.CpuPercent : slot == 1 ? s.Snapshot.RamPercent : s.Snapshot.DiskPercent;
@@ -42,7 +102,10 @@ namespace deskmonitor
             DrawPluginRows(ctx, s, layout, top, mid, bottom);
             GpuRowValues(s, out var usage, out var temp);
             s.UseFont(3);
-            if (layout.RingEnabled(3) && TrySlotRect(layout, top, mid, bottom, 3, out var gpu))
+            s.ReadingInk(3);
+            if (s.Modules.For(3).IconOnly && TrySlotRect(layout, top, mid, bottom, 3, out var iconCell))
+                Icon(3, iconCell);
+            else if (layout.RingEnabled(3) && TrySlotRect(layout, top, mid, bottom, 3, out var gpu))
                 DrawMeter(ctx, s, layout, 3, gpu, s.Snapshot.GpuAvailable ? s.Snapshot.GpuPercent : double.NaN,
                     usage, layout.GpuContent == GpuTaskbarContent.Both ? temp : null);
             else if (layout.GpuContent != GpuTaskbarContent.Both)
@@ -55,7 +118,9 @@ namespace deskmonitor
                 DrawGpuBothBlock(ctx, s, layout, top, mid, bottom, usage, temp);
 
             if (!TrySlotRect(layout, top, mid, bottom, 4, out var net)) return;
+            if (Icon(4, net)) return;
             s.UseFont(4);
+            s.ReadingInk(4);
             long up = s.Snapshot.NetUpBytesPerSec, down = s.Snapshot.NetDownBytesPerSec;
             if (layout.TwoLine)
             {
@@ -68,6 +133,7 @@ namespace deskmonitor
             float split = layout.Vertical ? net.top + layout.RowH : mid;
             void Rate(bool download, long bytes)
             {
+                s.ReadingInk(4, download);
                 var row = net;
                 if (layout.Inline(4))
                 {
@@ -103,6 +169,7 @@ namespace deskmonitor
                 var first = cell;
                 first.bottom = cell.top = (cell.top + cell.bottom) / 2f;
                 DrawBoundedReading(ctx, s, first, value);
+                s.ReadingInk(3, true);
                 value = second;
             }
             DrawBoundedReading(ctx, s, cell, value);
@@ -111,6 +178,18 @@ namespace deskmonitor
         private static void DrawBoundedReading(IComObject<ID2D1DeviceContext> ctx, RenderState s,
             D2D_RECT_F cell, string value)
         {
+            int split = value.IndexOf(MetricSizing.Divider, StringComparison.Ordinal);
+            if (split > 0 && split + MetricSizing.Divider.Length < value.Length)
+            {
+                string right = value.Substring(split + MetricSizing.Divider.Length);
+                var left = cell;
+                left.right -= Math.Min((cell.right - cell.left) * 0.55f, MetricWidth(s, right, reading: true));
+                DrawBoundedReading(ctx, s, left, value.Substring(0, split + MetricSizing.Divider.Length));
+                s.ReadingInk(3, true);
+                cell.left = left.right;
+                DrawBoundedReading(ctx, s, cell, right);
+                return;
+            }
             float room = cell.right - cell.left;
             if (room <= 0) return;
             float width = MetricWidth(s, value, reading: true);

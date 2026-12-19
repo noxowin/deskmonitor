@@ -23,8 +23,7 @@ namespace deskmonitor
     /// adapter resumes when it returns.
     ///
     /// Uses the managed <see cref="NetworkInterface"/> API (equivalent to TrafficMonitor's
-    /// GetAdaptersInfo + GetIfTable, no P/Invoke). Runs on the taskbar STA thread inside
-    /// SystemSampler — single-threaded, no concurrency.
+    /// GetAdaptersInfo + GetIfTable, no P/Invoke). Owned by NetRateWorker.
     /// </summary>
     internal sealed class NetSampler
     {
@@ -71,9 +70,20 @@ namespace deskmonitor
         private readonly Queue<long> _upHistory = new Queue<long>(MaxHistory);
         private readonly Queue<long> _downHistory = new Queue<long>(MaxHistory);
 
-        public NetSampler()
+        private readonly Func<NetworkInterface[]> _enumerate;
+        private int _retryIn;
+        public NetSampler() : this(NetworkInterface.GetAllNetworkInterfaces) { }
+        internal NetSampler(Func<NetworkInterface[]> enumerate) => _enumerate = enumerate;
+
+        private static T Measure<T>(string stage, Func<T> action)
         {
-            SelectAdapter();
+            long start = Stopwatch.GetTimestamp();
+            try { return action(); }
+            finally
+            {
+                long ms = (Stopwatch.GetTimestamp() - start) * 1000 / Stopwatch.Frequency;
+                if (ms >= 150) Logger.WarnOnce("net-slow-" + stage, $"网络采样慢步骤：{stage} 用时 {ms}ms");
+            }
         }
 
         /// <summary>
@@ -91,20 +101,23 @@ namespace deskmonitor
         /// </summary>
         private void SelectAdapter()
         {
-            if (_preferredId != null && TrySelect(_preferredId)) return;
-            SelectAdapterAuto();
+            var adapters = Measure("枚举网卡", _enumerate);
+            if (_preferredId != null && TrySelect(_preferredId, adapters)) return;
+            _ticksSincePreferredCheck = 0;
+            SelectAdapterAuto(adapters);
+            if (_selectedId == null) _retryIn = 4;
         }
 
         // The auto rule (TrafficMonitor's pick): max cumulative traffic among Up,
         // non-virtual, non-loopback adapters.
-        private void SelectAdapterAuto()
+        private void SelectAdapterAuto(NetworkInterface[] adapters)
         {
             string bestId = null;
             string bestName = null;
             NetworkInterface bestNic = null;
             long bestBytes = -1;
 
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (var nic in adapters)
             {
                 if (nic.OperationalStatus != OperationalStatus.Up) continue;
                 if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
@@ -113,7 +126,7 @@ namespace deskmonitor
                 long bytes;
                 try
                 {
-                    var stats = nic.GetIPStatistics();
+                    var stats = Measure("自动选择计数器", nic.GetIPStatistics);
                     bytes = stats.BytesReceived + stats.BytesSent;
                 }
                 catch
@@ -138,9 +151,9 @@ namespace deskmonitor
         // present and Up (down/disabled reads as "missing" and the caller falls back to
         // 自动). The virtual-adapter filter is deliberately NOT applied — an explicit pick
         // is exactly how the user watches a VPN/vEthernet adapter.
-        private bool TrySelect(string id)
+        private bool TrySelect(string id, NetworkInterface[] adapters)
         {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (var nic in adapters)
             {
                 if (nic.Id != id) continue;
                 if (nic.OperationalStatus != OperationalStatus.Up) return false;
@@ -185,15 +198,17 @@ namespace deskmonitor
             if (preferredAdapterId != _preferredId)
             {
                 _preferredId = preferredAdapterId;
+                _retryIn = 0;
                 _selectedId = null;
                 _selectedName = null;
                 _selectedNic = null;
             }
 
             // Nothing selected yet (e.g. no Up adapter at startup, or the pick just
-            // changed) — retry each tick.
+            // changed). Back off during a complete disconnect.
             if (_selectedId == null)
             {
+                if (_retryIn-- > 0) return (0, 0, "未连接", Array.Empty<long>(), Array.Empty<long>());
                 SelectAdapter();
                 if (_selectedId == null) return (0, 0, "未连接", _upHistory.ToArray(), _downHistory.ToArray());
             }
@@ -206,7 +221,7 @@ namespace deskmonitor
                     // OperationalStatus re-queries the one cached NIC — cheap, unlike
                     // GetAllNetworkInterfaces().
                     bool pinnedGone;
-                    try { pinnedGone = _selectedNic.OperationalStatus != OperationalStatus.Up; }
+                    try { pinnedGone = Measure("网卡连接状态", () => _selectedNic.OperationalStatus) != OperationalStatus.Up; }
                     catch { pinnedGone = true; }
                     if (pinnedGone) SelectAdapter();
                 }
@@ -218,7 +233,7 @@ namespace deskmonitor
                     if (++_ticksSincePreferredCheck >= PreferredCheckEveryTicks)
                     {
                         _ticksSincePreferredCheck = 0;
-                        TrySelect(_preferredId);
+                        TrySelect(_preferredId, Measure("重查指定网卡", _enumerate));
                     }
                 }
             }
@@ -231,14 +246,13 @@ namespace deskmonitor
             NetworkInterface nic = _selectedNic;
             if (nic == null)
             {
-                SelectAdapter();
                 return (0, 0, _selectedName ?? "未连接", _upHistory.ToArray(), _downHistory.ToArray());
             }
 
             long curRecv, curSent;
             try
             {
-                var stats = nic.GetIPStatistics();
+                var stats = Measure("读取流量计数器", nic.GetIPStatistics);
                 curRecv = stats.BytesReceived;
                 curSent = stats.BytesSent;
             }

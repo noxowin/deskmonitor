@@ -184,7 +184,7 @@
                                 <ComboBox x:Name="ModulePicker" Width="164" DisplayMemberPath="Name"
                                           AutomationProperties.Name="选择模块" ToolTip="也可选择隐藏或未启用的模块" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
-                                    <TextBlock Text="点击选择模块，拖动调整顺序" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="点击选择，Ctrl 多选，拖动排序" TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="PreviewStatus" Text="等待预览" FontSize="12" TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
@@ -204,10 +204,13 @@
                             </Border>
                             <DockPanel Margin="0,8,0,0">
                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                    <Button x:Name="DiscardDraft" Content="撤销更改" IsEnabled="False" Click="DiscardDraft_Click" Margin="0,0,8,0" />
+                                    <Button x:Name="UndoStep" Content="撤销" Margin="0,0,6,0" />
+                                    <Button x:Name="RedoStep" Content="重做" Margin="0,0,6,0" />
+                                    <Button x:Name="DiscardDraft" Content="全部放弃" IsEnabled="False" Click="DiscardDraft_Click" Margin="0,0,8,0" />
                                     <Button x:Name="ApplyDraft" Content="应用" MinWidth="78" IsEnabled="False" Click="ApplyDraft_Click"
                                             Style="{DynamicResource AccentButtonStyle}" />
                                 </StackPanel>
+                                <CheckBox x:Name="StressMode" VerticalAlignment="Center" Content="极限示例" Margin="0,0,8,0" />
                                 <TextBlock x:Name="DraftStatus" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"
                                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -234,6 +237,15 @@
                     </local:TouchDragScrollViewer.Physics>
                     <StackPanel Margin="0,8,10,30">
                         <StackPanel Visibility="{Binding ElementName=LayoutSection, Path=IsChecked, Converter={StaticResource SectionVisibility}}">
+                            <ui:SettingsCard Header="布局方案" ContentAlignment="Vertical" Margin="0,0,0,4">
+                                <WrapPanel Margin="0,8,0,0">
+                                    <ComboBox x:Name="ProfileList" Width="150" AutomationProperties.Name="布局方案" />
+                                    <Button x:Name="LoadProfile" Content="预览方案" Margin="6,0,12,0" />
+                                    <TextBox x:Name="ProfileName" MaxLength="32" Width="134" ToolTip="输入新的方案名称" AutomationProperties.Name="方案名称" />
+                                    <Button x:Name="SaveProfile" Content="另存为" Margin="6,0,0,0" />
+                                    <Button x:Name="RemoveProfile" Content="删除" Margin="6,0,0,0" />
+                                </WrapPanel>
+                            </ui:SettingsCard>
                             <ui:SettingsCard Header="模块排列" ContentAlignment="Vertical"
                                              HorizontalContentAlignment="Stretch" Margin="0,0,0,4">
                                 <StackPanel Margin="0,8,0,0">
@@ -295,6 +307,9 @@
                                     <ui:ToggleSwitch x:Name="ModuleVisible" OnContent="显示" OffContent="隐藏" AutomationProperties.Name="在任务栏显示" />
                                 </WrapPanel>
                             </ui:SettingsCard>
+                            <ui:SettingsCard x:Name="OfflineCard" Header="离线时保留位置" Description="断开后显示占位符，重连后恢复本项读数。" Margin="0,0,0,4">
+                                <CheckBox x:Name="OfflineChoice" Content="保留" />
+                            </ui:SettingsCard>
                             <ui:SettingsCard x:Name="PluginStyleCard" Header="插件显示" Margin="0,0,0,4">
                                 <ComboBox x:Name="ModulePluginStyle" MinWidth="148">
                                     <ComboBoxItem Content="跟随插件" />
@@ -337,6 +352,41 @@
                         </StackPanel>
 
                         <StackPanel Visibility="{Binding ElementName=StyleSection, Path=IsChecked, Converter={StaticResource SectionVisibility}}">
+                            <ui:SettingsCard Header="批量同步" ContentAlignment="Vertical" Margin="0,0,0,4">
+                                <StackPanel>
+                                    <TextBlock x:Name="BatchHelp" TextWrapping="Wrap" Margin="0,6" />
+                                    <WrapPanel>
+                                        <CheckBox x:Name="BatchFont" Content="字体" Margin="0,0,12,0" />
+                                        <CheckBox x:Name="BatchSize" Content="字号" Margin="0,0,12,0" />
+                                        <CheckBox x:Name="BatchIcon" Content="图标大小" Margin="0,0,12,0" />
+                                        <CheckBox x:Name="BatchColor" Content="颜色" Margin="0,0,12,0" />
+                                        <Button x:Name="BatchCopy" Content="同步到所选项" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </ui:SettingsCard>
+                            <ui:SettingsCard Header="图标与读数颜色" ContentAlignment="Vertical" Margin="0,0,0,4">
+                                <StackPanel>
+                                    <WrapPanel Margin="0,6,0,0">
+                                        <CheckBox x:Name="OnlyIcon" Content="只显示图标" Margin="0,0,10,0" />
+                                        <TextBlock Text="常规" VerticalAlignment="Center" />
+                                        <TextBox x:Name="NormalInk" Width="100" MaxLength="7" Margin="8,0,12,0" AutomationProperties.Name="常规颜色" />
+                                        <TextBlock Text="阈值" VerticalAlignment="Center" />
+                                        <TextBox x:Name="AlertInk" Width="100" MaxLength="7" Margin="8,0,12,0" AutomationProperties.Name="阈值颜色" />
+                                        <Button x:Name="SetInk" Content="更新预览" />
+                                    </WrapPanel>
+                                    <TextBlock Text="输入 #RRGGBB。常规留空跟随主题，阈值颜色默认红色。清空数值可取消规则。" TextWrapping="Wrap" FontSize="12" Margin="0,6" />
+                                    <WrapPanel x:Name="RuleRow">
+                                        <ComboBox x:Name="Direction" Width="90" AutomationProperties.Name="读数条件"><ComboBoxItem Content="高于"/><ComboBoxItem Content="低于"/></ComboBox>
+                                        <TextBox x:Name="LimitValue" Width="76" Margin="6,0" AutomationProperties.Name="读数阈值" />
+                                        <TextBlock x:Name="RuleUnit" VerticalAlignment="Center" />
+                                    </WrapPanel>
+                                    <WrapPanel x:Name="HeatRow" Margin="0,6,0,0">
+                                        <ComboBox x:Name="HeatDirection" Width="90" AutomationProperties.Name="温度条件"><ComboBoxItem Content="高于"/><ComboBoxItem Content="低于"/></ComboBox>
+                                        <TextBox x:Name="HeatValue" Width="76" Margin="6,0" AutomationProperties.Name="温度阈值" />
+                                        <TextBlock Text="°C" VerticalAlignment="Center" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </ui:SettingsCard>
                             <ui:SettingsCard x:Name="TypographyCard" Header="字体与大小" ContentAlignment="Vertical" HorizontalContentAlignment="Stretch" Margin="0,0,0,4">
                                 <StackPanel Margin="0,8,0,0">
                                     <WrapPanel>

@@ -24,6 +24,7 @@ namespace deskmonitor
             _debounce.Tick += (s, e) => { _debounce.Stop(); rescan(); };
             _watcher = new FileSystemWatcher(catalog.Root)
             {
+                IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
                     | NotifyFilters.LastWrite | NotifyFilters.Size,
             };
@@ -38,8 +39,18 @@ namespace deskmonitor
             _watcher.EnableRaisingEvents = true;
         }
 
-        private static bool IsCandidate(string name) => name != null
-            && (PluginCatalog.IsSingleFile(name) || name.StartsWith("plugin-", StringComparison.OrdinalIgnoreCase));
+        private static bool IsCandidate(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string directory = Path.GetDirectoryName(name);
+            if (string.IsNullOrEmpty(directory))
+                return PluginCatalog.IsSingleFile(name) || name.StartsWith("plugin-", StringComparison.OrdinalIgnoreCase);
+            if (!directory.StartsWith("plugin-", StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrEmpty(Path.GetDirectoryName(directory))) return false;
+            string file = Path.GetFileName(name);
+            return file.Equals(PluginCatalog.Executable, StringComparison.OrdinalIgnoreCase)
+                || file.Equals("manifest.json", StringComparison.OrdinalIgnoreCase);
+        }
 
         private void OnChange(object sender, FileSystemEventArgs args)
         {

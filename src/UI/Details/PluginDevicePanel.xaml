@@ -222,7 +222,7 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <Border Margin="0,8,0,0" Padding="9" CornerRadius="8"
+        <Border x:Name="FileControls" Visibility="Collapsed" Margin="0,8,0,0" Padding="9" CornerRadius="8"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
             <StackPanel>

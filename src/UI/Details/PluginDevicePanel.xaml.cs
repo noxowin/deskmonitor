@@ -50,6 +50,8 @@ namespace deskmonitor
                 {
                     _plugin = null;
                     _lastPanel = null;
+                    _devices = Array.Empty<DeviceItem>();
+                    SetFiles(Array.Empty<string>());
                     _load.Reset();
                 }
                 Visibility = Visibility.Collapsed;
@@ -63,9 +65,7 @@ namespace deskmonitor
                 _plugin = section.Plugin;
                 _lastPanel = null;
                 _load.Reset();
-                _recipient = null;
-                _files = Array.Empty<string>();
-                RefreshFiles();
+                SetFiles(Array.Empty<string>());
                 SetOperation(null);
                 GridMode.IsChecked = DeviceView.Contains(section.Id);
                 SignalMode.IsChecked = GridMode.IsChecked != true;
@@ -85,6 +85,7 @@ namespace deskmonitor
                     && !string.IsNullOrWhiteSpace(device.Id) && !string.IsNullOrWhiteSpace(device.Name))
                     .Select(device => new DeviceItem(device, device.Kind == "phone" ? phone : device.Kind == "tablet" ? tablet : computer)).ToArray();
                 Devices.ItemsSource = _devices;
+                UpdateFileControls();
                 SelectRecipient(_devices.FirstOrDefault(device => device.Id == selectedId));
                 UpdateRadarPage();
                 Actions.ItemsSource = (panel?.Actions ?? Array.Empty<PanelAction>()).Where(action => action != null
@@ -163,29 +164,52 @@ namespace deskmonitor
         {
             if (!(sender is Button button) || !(button.Tag is DeviceItem device) || !device.CanSend || _commandPending) return;
             SelectRecipient(device);
-            await SendFilesAsync();
+            if (!_external) await SendFilesAsync();
         }
 
-        private void ChooseFiles_Click(object sender, RoutedEventArgs e)
+        private void ChooseFiles_Click(object sender, RoutedEventArgs e) => ChooseFiles();
+
+        // Legacy panels can still offer manual sends to devices that explicitly advertise canSend.
+        private bool CanPickFiles => _plugin?.SupportsFileShare == true || _devices.Any(device => device.CanSend);
+
+        private void UpdateFileControls() => FileControls.Visibility =
+            CanPickFiles || _files.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        internal void ChooseFiles()
         {
-            if (!(Window.GetWindow(this) is DetailWindow window)) return;
+            var plugin = _plugin;
+            if (plugin == null || !CanPickFiles) return;
+            var window = Window.GetWindow(this);
+            if (window == null) return;
             var picker = new OpenFileDialog { Multiselect = true, CheckFileExists = true };
-            if (!window.PickPluginFiles(picker)) return;
-            _files = picker.FileNames;
+            if (window is DetailWindow detail ? !detail.PickPluginFiles(picker) : picker.ShowDialog(window) != true) return;
+            if (plugin.SameFile(_plugin) && CanPickFiles) SetFiles(picker.FileNames);
+        }
+
+        private bool _external;
+        internal void SetFiles(string[] files, bool external = false)
+        {
+            if (external && _plugin?.SupportsFileShare != true) return;
+            _external = external;
+            _files = files;
+            SelectRecipient(null);
+            UpdateFileControls();
             RefreshFiles();
         }
 
-        private void ClearFiles_Click(object sender, RoutedEventArgs e)
+        internal void ClearExternalFiles()
         {
-            _files = Array.Empty<string>();
-            RefreshFiles();
+            if (_external) SetFiles(Array.Empty<string>());
         }
+
+        private void ClearFiles_Click(object sender, RoutedEventArgs e) => SetFiles(Array.Empty<string>());
 
         private async void SendFiles_Click(object sender, RoutedEventArgs e) => await SendFilesAsync();
 
         private async Task SendFilesAsync()
         {
             if (_recipient?.CanSend != true || _files.Length == 0 || _commandPending) return;
+            if (_external && _plugin?.SupportsFileShare != true) return;
             await SendAsync(new PanelRequest { Action = "send", Device = _recipient.Id, Files = _files });
         }
 
@@ -202,7 +226,7 @@ namespace deskmonitor
             string first = _files.Length == 0 ? "" : Path.GetFileName(_files[0]);
             FileSummary.Text = _files.Length == 0 ? "尚未选择文件"
                 : _files.Length == 1 ? first : $"{first} 等 {_files.Length} 个文件";
-            FileSummary.ToolTip = _files.Length == 0 ? null : string.Join(Environment.NewLine, _files.Select(Path.GetFileName));
+            FileSummary.ToolTip = _files.Length == 0 ? null : string.Join(Environment.NewLine, _files.Take(20));
             ClearFiles.Visibility = _files.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             RefreshSendButton();
         }
@@ -212,7 +236,7 @@ namespace deskmonitor
             SendFiles.IsEnabled = !_commandPending && _recipient?.CanSend == true && _files.Length > 0;
             Recipient.Text = _files.Length == 0
                 ? (_recipient == null ? "先选择要发送的文件" : "发送给 " + _recipient.Name)
-                : (_recipient?.CanSend == true ? "发送给 " + _recipient.Name : "点击设备头像发送");
+                : (_recipient?.CanSend == true ? "发送给 " + _recipient.Name : _external ? "选择设备后点击发送" : "点击设备头像发送");
             Recipient.ToolTip = _recipient?.Name;
         }
 

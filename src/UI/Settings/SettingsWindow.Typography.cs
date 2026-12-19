@@ -133,7 +133,9 @@ namespace deskmonitor
                 && (option.Mark == null || (slot == 4 && option.DownloadMark == null));
             bool icon = plugin ? option.PluginStyle != "Value"
                 : ring || !label || option.Mark != null || option.DownloadMark != null;
-            MeterCard.Visibility = slot < 4 && !tempOnly ? Visibility.Visible : Visibility.Collapsed;
+            if (!plugin && option.IconOnly == true) { value = label = false; icon = true; }
+            RuleRow.IsEnabled = HeatRow.IsEnabled = option.IconOnly != true && option.PluginStyle != "Icon";
+            MeterCard.Visibility = slot < 4 && option.IconOnly != true && !tempOnly ? Visibility.Visible : Visibility.Collapsed;
             ModuleLabelCard.Header = ring ? "在状态栏显示" : "标签样式";
             ModuleLabel.Visibility = ring ? Visibility.Collapsed : Visibility.Visible;
             bool custom = !plugin && !ring && _metricDisplay.Style(slot) == MetricLabelStyle.Custom;

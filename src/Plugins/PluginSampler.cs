@@ -13,6 +13,13 @@ namespace deskmonitor
     {
         public string Id { get; set; }
         public bool Enabled { get; set; }
+        public string StatusMode { get; set; }
+        public bool? Tray { get; set; }
+        public bool? Shortcut { get; set; }
+        public bool? Explorer { get; set; }
+        public bool? AutoDiscover { get; set; }
+        public string PreferredFile { get; set; }
+        public string PreferredVersion { get; set; }
         public string InputFile { get; set; }
         public List<string> HiddenRows { get; set; }
         public PeripheralBatteryOptions Battery { get; set; }
@@ -34,13 +41,29 @@ namespace deskmonitor
             if (plugin.Manifest.BatteryPanel)
                 Battery = preference?.Battery?.Copy() ?? new PeripheralBatteryOptions();
             RefreshVersion = refreshVersion;
+            StatusMode = preference?.StatusMode;
         }
         public InstalledPlugin Plugin { get; }
+        internal CancellationToken Lifetime { get; set; }
         public string InputFile { get; }
         public int Slot { get; }
         public string[] RowOrder { get; }
+        internal string[] Reserved = Array.Empty<string>();
+        internal PluginActivation WithDisplay(Dictionary<string, ModulePreference> modules)
+        {
+            if (Plugin.Manifest.MultiDisplayItems && modules != null)
+                Reserved = modules.Where(p => p.Value?.KeepOffline == true && p.Value.PluginStyle != "Hidden"
+                    && PluginDisplayOrder.TryItem(p.Key, out string owner, out string id) && owner == Plugin.Manifest.Id
+                    && !IsHidden(id)).Select(p => { PluginDisplayOrder.TryItem(p.Key, out _, out string id); return id; })
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(PluginSnapshot.MaxRowsPerPlugin).ToArray();
+            return this;
+        }
         public PeripheralBatteryOptions Battery { get; }
         public int RefreshVersion { get; }
+        internal readonly string StatusMode;
+        private long _visibleUntil;
+        internal bool Recent => Stopwatch.GetTimestamp() < Interlocked.Read(ref _visibleUntil);
+        internal void HoldStatus() => Interlocked.Exchange(ref _visibleUntil, Stopwatch.GetTimestamp() + 8 * Stopwatch.Frequency);
         public int Interval => Battery?.Interval ?? Plugin.Manifest.IntervalSeconds;
         public bool IsHidden(string id) => id.Length > 0 && _hiddenRows.Contains(id);
     }
@@ -84,6 +107,7 @@ namespace deskmonitor
         public bool IsCharging { get; }
         public bool IsStale { get; }
         public bool IsHistoryOnly { get; }
+        internal bool Placeholder;
         public bool IconOnly { get; }
         public PluginSymbol Symbol { get; }
         public string Indicator { get; private set; }
@@ -129,6 +153,7 @@ namespace deskmonitor
     {
         private readonly PluginActivation _activation;
         private readonly LiveReading _live;
+        private readonly bool _recent;
 
         public PluginSection(PluginActivation activation, string status, IReadOnlyList<PluginRow> rows = null,
             BatteryReport batteryReport = null, LiveReading live = null)
@@ -149,11 +174,27 @@ namespace deskmonitor
                 return index < 0 ? int.MaxValue : index;
             }).Select(row => row.WithAlias(activation.Battery.Device(row.Id)?.Alias)).ToArray());
             BatteryReport = batteryReport;
-            TaskbarRows = Array.AsReadOnly(Rows.Where(IsShown).ToArray());
+            var visible = Rows.Where(IsShown).ToList();
+            foreach (string id in activation.Reserved)
+            {
+                bool Matches(PluginRow r) => string.Equals(id, r.Id, StringComparison.OrdinalIgnoreCase);
+                var row = Rows.FirstOrDefault(Matches);
+                if (row != null && (!IsShown(row) || !row.IsStale)) continue;
+                var placeholder = new PluginRow(new Reading { Id = id, Label = row?.Label ?? id, Value = "—" }) { Placeholder = true };
+                int index = visible.FindIndex(Matches);
+                if (index < 0) visible.Add(placeholder);
+                else visible[index] = placeholder;
+            }
+            _recent = activation.Recent;
+            if (activation.StatusMode == "Hidden" || (activation.StatusMode == "Activity" && !_recent &&
+                !IsTransferring && !(live?.Badge > 0) &&
+                live?.Panel?.Actions?.Any(a => a?.Id is "accept" or "cancel") != true))
+                visible.Clear();
+            TaskbarRows = visible.AsReadOnly();
             if (activation.Plugin.Manifest.MultiDisplayItems && TaskbarRows.Count > 0)
             {
                 var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                HasItems = Rows.All(row => !row.OnTaskbar || (row.ValidItemId && ids.Add(row.Id)));
+                HasItems = TaskbarRows.All(row => !row.OnTaskbar || (row.ValidItemId && ids.Add(row.Id)));
             }
             for (int i = 0; i < OverlayRows; i++)
                 if (TaskbarRows[i].IconOnly && i != OverflowRow) IconOnlyRows |= 1 << i;
@@ -163,7 +204,7 @@ namespace deskmonitor
                 // An overflow row still needs the regular text cell for its count.
                 int count = TaskbarRows.Count > OverlayRows ? OverlayRows - 1 : OverlayRows;
                 for (int i = 0; i < count; i++)
-                    if (TaskbarRows[i].BatteryPercent.HasValue) BatteryRingRows |= 1 << i;
+                    if (TaskbarRows[i].BatteryPercent.HasValue || TaskbarRows[i].Placeholder) BatteryRingRows |= 1 << i;
             }
             DetailRows = activation.Battery?.RecordHistory == true && batteryReport?.OfflineRows.Count > 0
                 ? Array.AsReadOnly(Rows.Concat(batteryReport.OfflineRows.Select(
@@ -175,7 +216,21 @@ namespace deskmonitor
         public string Name { get; }
         public string Status { get; }
         public InstalledPlugin Plugin => _activation.Plugin;
+        internal bool Retired => _activation.Lifetime.IsCancellationRequested;
         public DevicePanelState DevicePanel => _live?.Panel;
+        internal IEnumerable<PanelAction> ShortcutActions(InstalledPlugin file)
+        {
+            if (Retired || !Plugin.SameFile(file) || !Plugin.Manifest.PanelSettings || DevicePanel?.Settings == null)
+                yield break;
+            foreach (var setting in DevicePanel.Settings)
+            {
+                if (setting?.Actions == null || setting.Locked) continue;
+                foreach (var action in setting.Actions)
+                    if (action?.Shortcut == true && !string.IsNullOrWhiteSpace(action.Id)
+                        && !string.IsNullOrWhiteSpace(action.Label))
+                        yield return action;
+            }
+        }
         internal bool IsTransferring => _live?.State == "sending" || _live?.State == "receiving";
         public IReadOnlyList<PluginRow> Rows { get; }
         public IReadOnlyList<PluginRow> DetailRows { get; }
@@ -202,10 +257,16 @@ namespace deskmonitor
         {
             if (live != null && (string.IsNullOrWhiteSpace(live.Id) || !_rawRows.Any(row =>
                 row.IconOnly && string.Equals(row.Id, live.Id, StringComparison.OrdinalIgnoreCase)))) live = null;
-            if (ReferenceEquals(_live, live) || (_live != null && live != null && _live.Id == live.Id
+            if (_activation.StatusMode == "Activity" && !ReferenceEquals(_live, live) &&
+                ((IsTransferring && live?.State is not ("receiving" or "sending")) ||
+                (live?.State == "error" && _live?.State != "error") ||
+                (live?.Panel?.Actions?.Any(a => a?.Id == "open-received") == true &&
+                 _live?.Panel?.Actions?.Any(a => a?.Id == "open-received") != true)))
+                _activation.HoldStatus();
+            if (_recent == _activation.Recent && (ReferenceEquals(_live, live) || (_live != null && live != null && _live.Id == live.Id
                 && _live.State == live.State && _live.Value == live.Value && _live.Detail == live.Detail
                 && _live.Badge == live.Badge && _live.BytesPerSecond == live.BytesPerSecond && PanelsMatch(_live.Panel, live.Panel)
-                && SettingsMatch(_live.Panel?.Settings, live.Panel?.Settings)))
+                && SettingsMatch(_live.Panel?.Settings, live.Panel?.Settings))))
                 return this;
             return new PluginSection(_activation, Status, _rawRows, BatteryReport, live);
         }
@@ -242,9 +303,9 @@ namespace deskmonitor
 
         private static bool ActionsMatch(PanelAction[] first, PanelAction[] second) =>
             (first ?? Array.Empty<PanelAction>()).Where(action => action != null)
-                .Select(action => (action.Id, action.Label, action.Primary, action.Target))
+                .Select(action => (action.Id, action.Label, action.Primary, action.Target, action.Shortcut))
                 .SequenceEqual((second ?? Array.Empty<PanelAction>()).Where(action => action != null)
-                    .Select(action => (action.Id, action.Label, action.Primary, action.Target)));
+                    .Select(action => (action.Id, action.Label, action.Primary, action.Target, action.Shortcut)));
     }
 
     internal sealed class PluginSnapshot
@@ -342,6 +403,7 @@ namespace deskmonitor
             {
                 int found = _polls.FindIndex(poll =>
                     poll.Activation.Slot == activation.Slot && poll.Activation.Plugin.SameFile(activation.Plugin)
+                    && poll.Activation.Lifetime == activation.Lifetime
                     && poll.Activation.InputFile == activation.InputFile);
                 if (found < 0) retained.Add(new Poll(activation));
                 else
@@ -424,10 +486,11 @@ namespace deskmonitor
             public Poll(PluginActivation activation)
             {
                 Activation = activation;
+                Cancellation = CancellationTokenSource.CreateLinkedTokenSource(activation.Lifetime, CancellationToken.None);
                 Section = new PluginSection(activation, "等待读取…");
             }
             public volatile PluginActivation Activation;
-            public readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
+            public readonly CancellationTokenSource Cancellation;
             public long Next;
             public PluginSection Section;
             public Task<PluginSection> Pending;

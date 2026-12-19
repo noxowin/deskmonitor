@@ -21,17 +21,22 @@ namespace deskmonitor
 
         private BarDraft MakeDraft() => new BarDraft(_metricDisplay, _modules, CurrentItemOrder(), _keyFor,
             CompactSwitch.IsOn, ShowSeparatorsSwitch.IsOn, new GpuBarOptions(
-                (GpuTaskbarContent)GpuContentCombo.SelectedIndex, PickedGpuTempIndex(), GpuTempUnitCombo.SelectedIndex == 1), _columns);
+                (GpuTaskbarContent)GpuContentCombo.SelectedIndex, PickedGpuTempIndex(), GpuTempUnitCombo.SelectedIndex == 1), _columns) { Profiles = _profiles };
 
         private void RefreshDraft()
         {
             if (_closed || _restoring || _baseline == null) return;
             if (ModulePreview.IsMouseCaptured) ModulePreview.ReleaseMouseCapture();
             _fontPreview = null;
-            _draft = MakeDraft();
+            var next = MakeDraft();
+            _history.Record(_draft, next, _sliderGesture);
+            _draft = next;
+            UndoStep.IsEnabled = _history.CanUndo;
+            RedoStep.IsEnabled = _history.CanRedo;
             _dirty = !_draft.SameAs(_baseline);
             ApplyDraft.IsEnabled = DiscardDraft.IsEnabled = _dirty;
-            DraftStatus.Text = _dirty ? "尚未应用，关闭将放弃" : "已与状态栏同步";
+            if (EditedSlot >= 0 && _frame != null && !_frame.Items.Any(r => r.Slot == EditedSlot)) ColumnCard.IsEnabled = false;
+            DraftStatus.Text = _dirty ? "尚未应用" : "已与状态栏同步";
             PublishDraftPreview();
             if (!PreviewPage.IsVisible)
             {
@@ -44,7 +49,7 @@ namespace deskmonitor
         private void PublishDraftPreview()
         {
             if (_closed || _draft == null) return;
-            _previewManager.SetPreview(PreviewPage.IsVisible ? new PreviewRequest(_fontPreview ?? _draft, QueueFrame) : null);
+            _previewManager.SetPreview(PreviewPage.IsVisible ? new PreviewRequest(_fontPreview ?? _draft, QueueFrame) { Stress = StressMode.IsChecked == true } : null);
         }
 
         private void ApplyDraft_Click(object sender, RoutedEventArgs e)
@@ -57,25 +62,34 @@ namespace deskmonitor
                 return;
             }
             _baseline = pending;
+            ResetHistory();
             RefreshMetricDisplay();
             RefreshDraft();
         }
 
         private void DiscardDraft_Click(object sender, RoutedEventArgs e)
         {
+            ResetHistory();
+            RestoreDraft(_baseline);
+        }
+
+        private void RestoreDraft(BarDraft value)
+        {
             _restoring = true;
             try
             {
-                _modules = new Dictionary<string, ModulePreference>(_baseline.Options, StringComparer.OrdinalIgnoreCase);
-                _columns = ColumnPreference.Copy(_baseline.Columns);
-                _metricDisplay = _baseline.Display;
-                CompactSwitch.IsOn = _baseline.Compact;
-                ShowSeparatorsSwitch.IsOn = _baseline.Separators;
-                GpuContentCombo.SelectedIndex = (int)_baseline.Gpu.Content;
-                GpuTempUnitCombo.SelectedIndex = _baseline.Gpu.Fahrenheit ? 1 : 0;
+                _profiles = value.Profiles;
+                UpdateProfiles();
+                _modules = ModuleLayout.CopyPreferences(value.Options);
+                _columns = ColumnPreference.Copy(value.Columns);
+                _metricDisplay = value.Display;
+                CompactSwitch.IsOn = value.Compact;
+                ShowSeparatorsSwitch.IsOn = value.Separators;
+                GpuContentCombo.SelectedIndex = (int)value.Gpu.Content;
+                GpuTempUnitCombo.SelectedIndex = value.Gpu.Fahrenheit ? 1 : 0;
                 GpuTempPickCombo.SelectedItem = GpuTempPickCombo.Items.Cast<ComboBoxItem>()
-                    .FirstOrDefault(item => (int)item.Tag == _baseline.Gpu.Index);
-                PopulateItemOrder(_baseline.Order);
+                    .FirstOrDefault(item => (int)item.Tag == value.Gpu.Index) ?? GpuTempPickCombo.Items.Cast<ComboBoxItem>().FirstOrDefault();
+                PopulateItemOrder(value.Order);
                 RefreshMetricDisplay();
             }
             finally { _restoring = false; }
@@ -137,7 +151,7 @@ namespace deskmonitor
         {
             if (SelectionLayer == null) return;
             SelectionLayer.Children.Clear();
-            foreach (var group in PreviewCells().Where(c => c.Slot == EditedSlot || c.Slot == _dropSlot).GroupBy(c => c.Slot))
+            foreach (var group in PreviewCells().Where(c => c.Slot == EditedSlot || _selected.Contains(c.Slot) || c.Slot == _dropSlot).GroupBy(c => c.Slot))
             {
                 var rectangles = new List<Rect>();
                 foreach (var cell in group)
@@ -174,7 +188,17 @@ namespace deskmonitor
             _dragCells = PreviewCells().ToArray();
             int slot = DropTarget(_pressPoint);
             int index = _itemOrderItems.FindIndex(item => item.Slot == slot);
-            if (index < 0 || !ModulePreview.CaptureMouse()) return;
+            if (index < 0) return;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                if (slot != EditedSlot && !_selected.Add(slot)) _selected.Remove(slot);
+                UpdateSelection();
+                e.Handled = true;
+                return;
+            }
+            _selected.Clear();
+            UpdateSelection();
+            if (!ModulePreview.CaptureMouse()) return;
             _pressedSlot = slot;
             _previousPreviewStatus = PreviewStatus.Text;
             ModulePicker.SelectedIndex = index;

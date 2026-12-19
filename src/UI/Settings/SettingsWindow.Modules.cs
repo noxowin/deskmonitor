@@ -30,7 +30,7 @@ namespace deskmonitor
         private bool _closed;
 
         internal void ConfigureModules(TaskbarOverlayManager taskbars, Func<int, string> keyFor,
-            Dictionary<string, ModulePreference> saved, Dictionary<int, ColumnPreference> columns, Func<BarDraft, bool> apply)
+            Dictionary<string, ModulePreference> saved, Dictionary<int, ColumnPreference> columns, Func<BarDraft, bool> apply, List<BarProfile> profiles)
         {
             _keyFor = keyFor;
             _applyBar = apply;
@@ -38,6 +38,7 @@ namespace deskmonitor
             _modules = ModuleLayout.CopyPreferences(saved);
             ConfigureColumns(columns);
             ConfigureTypography();
+            ConfigurePersonalization(profiles);
             // Switch only the editor body. Keep the live preview, selected module and draft.
             BarSections.AddHandler(System.Windows.Controls.RadioButton.CheckedEvent,
                 new RoutedEventHandler((_, __) => BarEditorScroll.ScrollToTop()));
@@ -96,7 +97,7 @@ namespace deskmonitor
                 ModulePreview.Source = BitmapSource.Create(frame.Width, frame.Height, frame.Dpi, frame.Dpi,
                     PixelFormats.Pbgra32, null, frame.Pixels, frame.Stride);
                 PreviewSurface.Background = frame.Light ? Brushes.WhiteSmoke : Brushes.Black;
-                PreviewStatus.Text = $"实时预览   {frame.Width} × {frame.Height} px";
+                PreviewStatus.Text = $"{(StressMode.IsChecked == true ? "极限示例" : "实时预览")}   {frame.Width} × {frame.Height} px";
                 ModulePlacement.IsEnabled = !frame.Vertical;
                 RefreshColumns();
                 UpdateHint();
@@ -155,6 +156,7 @@ namespace deskmonitor
                 MarkDirection.SelectedIndex = 0;
                 LoadMetric(slot);
                 LoadTypography(slot, option);
+                LoadPersonalization(slot, option);
                 LoadMark();
                 UpdateHint();
             }
@@ -292,7 +294,9 @@ namespace deskmonitor
             int slot = EditedSlot;
             if (slot < 0) return;
             MigratePairs();
-            StoreModule(slot, new ModulePreference());
+            _restoring = true;
+            try { StoreModule(slot, new ModulePreference()); }
+            finally { _restoring = false; }
             if (slot < 5)
             {
                 var options = _metricDisplay.ToSettings();

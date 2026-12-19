@@ -90,6 +90,27 @@ disagree, the code wins — fix this file.
   would otherwise eat the whole cold-start tax (rationale in App.xaml.cs). The right-click menu
   host stays **lazily created** at first right-click — creating it at startup regressed the menu.
 
+## Plugin shortcuts and shell delivery
+
+The UI owns per-ID notification icons, menus and optional PluginWindow instances.
+App.Shortcuts reconciles them against the active lifecycle set. All panel starts reuse
+PluginProbe sessions. Hiding overlay rows leaves the sampler and plugin session running.
+A retired version cannot handle subsequent menu commands. The menus read explicit
+shortcuts from the active plugin's unlocked settings and check them again on click.
+Explorer registration and delivery share the same check for the current file, its
+declared capability and the user's preference. Revoking access clears pending Explorer
+selections. Disabling the last handler removes the per-user verb. Exiting the app
+disposes the listener and all tray icons.
+
+The x64 Explorer command is a native resource built from src/Shell. Opt-in registration
+extracts a content-addressed DLL beside the host. Explorer never loads a .plugin. The
+classic HKCU verb passes one bounded UTF-16 selection to a session-local named pipe.
+The listener arms before the verb is registered, rejects network clients and accepts
+file paths only. It never reads selected files or accepts device IDs or actions.
+The panel requires an explicit send for these selections. On Windows 11 the local
+development manifest can also register a surrogate COM server through the existing
+developer mode. Registration failures leave the classic verb available.
+
 ## Cross-thread contract
 
 `App` owns the controller and manager; UI callbacks hop through `Dispatcher.BeginInvoke`:
@@ -130,6 +151,28 @@ so settings can distinguish Windows denying execution from the plugin finding no
 An explicit Open click uses that broker to start an independently owned interactive plugin process
 under the same desktop account. Its pipe acknowledges process launch, and the plugin owns its window
 and operation lifetime.
+Device and settings panels share one desktop broker per active plugin file. The UI thread
+reconciles these sessions in `PluginProbe.SetEnabledPanels` and starts the broker lazily.
+The broker's PID is the panel owner. Its pipe accepts only discovery and configuration
+requests for that file, with a fixed-size reply per launch. Closing the pipe ends the
+broker and lets the plugin clean up through its existing owner-exit path. Closing a view
+or rescanning an unchanged file leaves the session intact.
+
+`PluginCatalog.Inventory` groups compatible and incompatible files by manifest ID. App
+shares the resolved groups with settings and the sampler. `PluginLifecycle` owns the UI
+thread's active files, cancellation sources and release tasks. Replacing an active file
+or disabling its ID immediately cancels its polls and closes its panel pipe. Before
+the next activation, a background worker waits for the broker, live publisher and
+executable lock to clear. A timeout blocks the handoff and exposes a retry in settings.
+Independent windows remain user-owned. A directory rescan defers a switch during an
+active transfer if the original file is still available.
+
+Imports and downloads stage outside discovery. `ChangeAsync` serializes filesystem changes
+across settings windows, suspends the affected ID when needed and refreshes the catalog
+on completion. `PluginCatalog.Changes` rechecks the inventory before publication, verifies
+the result and restores backups on failure. Removing inactive copies leaves the current
+session running. See [version selection](plugin-api.md#多份文件与版本选择).
+
 The [plugin API](plugin-api.md) describes the executable contract. The official catalog in settings
 reads stable plugin release assets. Installation checks the asset checksum, API version, plugin ID
 and version before upgrading the local file and reloading the sampler’s configuration.
@@ -190,7 +233,7 @@ Implementation in `DetailWindow`, comments at the sites:
 
 ## Startup: worker dispatch → elevation gate → single-instance guard → first-run guide
 
-`Program` dispatches the one-shot plugin broker and application-update helper before WPF.
+`Program` dispatches the plugin brokers and application-update helper before WPF.
 The update helper completes the executable replacement described in [gotchas §33](gotchas.md#33-更新检测).
 
 **The app always runs elevated, self-managed** (manifest `asInvoker`): `App.RunElevationGate`

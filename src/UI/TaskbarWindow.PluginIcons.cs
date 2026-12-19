@@ -35,7 +35,7 @@ namespace deskmonitor
             float centerX = (cell.left + cell.right) / 2f;
             float centerY = (cell.top + cell.bottom) / 2f;
             uint neutral = state.LightTaskbar ? 0x242424u : 0xFFFFFFu;
-            uint accent = PluginIconColor(row.Indicator, state.LightTaskbar, neutral);
+            uint accent = state.CustomColorRef ?? PluginIconColor(row.Indicator, state.LightTaskbar, neutral);
             var brush = state.PluginStatusBrush;
             if (custom != null)
                 DrawModuleMark(context, state, custom, cell, size, true);

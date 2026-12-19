@@ -13,7 +13,7 @@ using MonitorPlugin;
 
 namespace deskmonitor
 {
-    internal static class PluginProbe
+    internal static partial class PluginProbe
     {
         public const string Argument = "--monitor-plugin-probe";
         private const int MaxResultBytes = 64 * 1024;
@@ -30,48 +30,44 @@ namespace deskmonitor
         public static Task<byte[]> ReadAsync(string path, string inputFile, CancellationToken cancellation) =>
             InvokeAsync(path, inputFile, "", cancellation);
 
-        public static Task OpenAsync(InstalledPlugin plugin) =>
-            InvokeAsync(plugin.Exe, null, " open", CancellationToken.None);
-
-        public static Task OpenPanelAsync(InstalledPlugin plugin) =>
-            InvokeAsync(plugin.Exe, null, " panel " + Process.GetCurrentProcess().Id, CancellationToken.None);
-
-        public static Task OpenSettingsPanelAsync(InstalledPlugin plugin) =>
-            InvokeAsync(plugin.Exe, null, " configure " + Process.GetCurrentProcess().Id, CancellationToken.None);
-
-        private static async Task<byte[]> InvokeAsync(string path, string inputFile, string mode, CancellationToken cancellation)
+        private static NamedPipeServerStream CreatePipe(string id)
         {
-            string id = Guid.NewGuid().ToString("N");
-            string broker = Assembly.GetExecutingAssembly().Location;
             SecurityIdentifier desktop;
-            try { desktop = DesktopUserProcess.GetDesktopUser(broker); }
+            try { desktop = DesktopUserProcess.GetDesktopUser(Assembly.GetExecutingAssembly().Location); }
             catch (UnauthorizedAccessException)
             {
                 throw new Failure("桌面用户无法读取或执行 DeskMonitor.exe，请检查主程序的文件权限。");
             }
             using (var identity = WindowsIdentity.GetCurrent())
-            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             {
                 var security = new PipeSecurity();
                 security.AddAccessRule(new PipeAccessRule(identity.User, PipeAccessRights.FullControl, AccessControlType.Allow));
                 security.AddAccessRule(new PipeAccessRule(desktop, PipeAccessRights.ReadWrite, AccessControlType.Allow));
-                using (var pipe = new NamedPipeServerStream(PipePrefix + id, PipeDirection.InOut, 1,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, security))
+                return new NamedPipeServerStream(PipePrefix + id, PipeDirection.InOut, 1,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, security);
+            }
+        }
+
+        private static Task StartBrokerAsync(string id, string path, string inputFile, string mode, CancellationToken token) =>
+            DesktopUserProcess.StartAsync(Assembly.GetExecutingAssembly().Location,
+                $"{Argument} {id} {EncodeArgument(path)} {EncodeArgument(inputFile)}{mode}", token);
+
+        private static async Task<byte[]> InvokeAsync(string path, string inputFile, string mode, CancellationToken cancellation)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            using (var pipe = CreatePipe(id))
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(30));
+                cancellation.ThrowIfCancellationRequested();
+                try
                 {
-                    deadline.CancelAfter(TimeSpan.FromSeconds(30));
-                    cancellation.ThrowIfCancellationRequested();
-                    string encodedPath = EncodeArgument(path);
-                    string encodedInput = EncodeArgument(inputFile);
-                    try
-                    {
-                        await DesktopUserProcess.StartAsync(broker,
-                            $"{Argument} {id} {encodedPath} {encodedInput}{mode}", deadline.Token).ConfigureAwait(false);
-                        return await ReceiveAsync(pipe, deadline.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
-                    {
-                        throw new Failure("插件启动或通信超时，请检查主程序的访问权限。");
-                    }
+                    await StartBrokerAsync(id, path, inputFile, mode, deadline.Token).ConfigureAwait(false);
+                    return await ReceiveAsync(pipe, deadline.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+                {
+                    throw new Failure("插件启动或通信超时，请检查主程序的访问权限。");
                 }
             }
         }
@@ -108,9 +104,7 @@ namespace deskmonitor
                 string command;
                 if (args.Length == 4) command = Protocol.PollArgument;
                 else if (args.Length == 5 && args[4] == "open") command = Protocol.OpenArgument;
-                else if (args.Length == 6 && (args[4] == "panel" || args[4] == "configure")
-                    && int.TryParse(args[5], out int owner) && owner > 0)
-                    command = (args[4] == "panel" ? Protocol.PanelArgument : Protocol.ConfigureArgument) + " " + owner;
+                else if (args.Length == 5 && args[4] == "panels") command = null;
                 else return 2;
                 if (!Guid.TryParseExact(args[1], "N", out var id)) return 2;
 
@@ -124,6 +118,7 @@ namespace deskmonitor
                     PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification))
                 {
                     pipe.Connect(3000);
+                    if (command == null) return RunPanelBrokerAsync(pipe, path).GetAwaiter().GetResult();
                     try { return RunPluginAsync(pipe, path, input, command).GetAwaiter().GetResult(); }
                     catch (Exception)
                     {
@@ -134,28 +129,32 @@ namespace deskmonitor
             catch (Exception) { return 1; }
         }
 
-        private static async Task<int> RunPluginAsync(Stream pipe, string path, string input, string command)
+        private static Process StartPlugin(string path, string input, string command)
         {
-            bool open = command != Protocol.PollArgument;
             var start = new ProcessStartInfo
             {
                 FileName = path,
                 Arguments = command,
                 WorkingDirectory = Path.GetDirectoryName(path),
                 UseShellExecute = false,
-                RedirectStandardOutput = !open,
+                RedirectStandardOutput = command == Protocol.PollArgument,
                 CreateNoWindow = true,
             };
             start.EnvironmentVariables.Remove(Protocol.InputFileVariable);
             if (input.Length != 0) start.EnvironmentVariables[Protocol.InputFileVariable] = input;
+            return Process.Start(start);
+        }
+
+        private static async Task<int> RunPluginAsync(Stream pipe, string path, string input, string command)
+        {
             Process plugin;
-            try { plugin = Process.Start(start); }
+            try { plugin = StartPlugin(path, input, command); }
             catch (Win32Exception ex) { return await ReplyAsync(pipe, Status.LaunchFailed, ex.NativeErrorCode).ConfigureAwait(false); }
 
             using (var process = plugin)
             using (var timer = new CancellationTokenSource())
             {
-                if (open) return await ReplyAsync(pipe, Status.Started).ConfigureAwait(false);
+                if (command != Protocol.PollArgument) return await ReplyAsync(pipe, Status.Started).ConfigureAwait(false);
                 try
                 {
                     Task<byte[]> output = ReadBoundedAsync(process.StandardOutput.BaseStream, MaxResultBytes);

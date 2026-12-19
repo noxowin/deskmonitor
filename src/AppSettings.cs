@@ -107,6 +107,7 @@ namespace deskmonitor
 
         /// <summary>按内置指标键保存显示偏好。缺省时显示所有正在采样的指标并沿用默认标签。</summary>
         public Dictionary<string, MetricDisplayOption> MetricDisplay { get; set; }
+        public List<BarProfile> BarProfiles { get; set; }
         public Dictionary<string, ModulePreference> Modules { get; set; }
         public Dictionary<int, ColumnPreference> Columns { get; set; }
 

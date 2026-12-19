@@ -310,8 +310,9 @@ namespace deskmonitor
             {
                 var editedOrder = CurrentItemOrder();
                 bool reordered = !editedOrder.SequenceEqual(_baseline.Order);
+                if (!_baseline.Order.SequenceEqual(order)) ResetHistory();
                 _baseline = new BarDraft(_baseline.Display, _baseline.Options, order.ToArray(), _keyFor,
-                    _baseline.Compact, _baseline.Separators, _baseline.Gpu, _baseline.Columns);
+                    _baseline.Compact, _baseline.Separators, _baseline.Gpu, _baseline.Columns) { Profiles = _baseline.Profiles };
                 if (reordered) order = BarDraft.Reconcile(editedOrder, defaults);
             }
             PopulateItemOrder(order);
@@ -665,7 +666,8 @@ namespace deskmonitor
             _loaded = true;
             if (_baseline == null) return;
             _baseline = new BarDraft(_baseline.Display, _baseline.Options, _baseline.Order,
-                _keyFor, on, _baseline.Separators, _baseline.Gpu, _baseline.Columns);
+                _keyFor, on, _baseline.Separators, _baseline.Gpu, _baseline.Columns) { Profiles = _baseline.Profiles };
+            ResetHistory();
             RefreshDraft();
         }
 

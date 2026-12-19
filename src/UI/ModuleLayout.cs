@@ -34,6 +34,22 @@ namespace deskmonitor
     public sealed class ModulePreference
     {
         public string Placement { get; set; }
+        public bool? KeepOffline { get; set; }
+        public bool? IconOnly { get; set; }
+        public string Color { get; set; }
+        public string AlertColor { get; set; }
+        public double? Threshold { get; set; }
+        public double? HeatThreshold { get; set; }
+        public bool? Below { get; set; }
+        public bool? HeatBelow { get; set; }
+
+        internal void Sync(ModulePreference source, bool font, bool sizes, bool icon, bool color)
+        {
+            if (font) Font = source.Font;
+            if (sizes) { ReadingSize = source.ReadingSize; CaptionSize = source.CaptionSize; }
+            if (icon) IconSize = source.IconSize;
+            if (color) { Color = source.Color; AlertColor = source.AlertColor; }
+        }
         // Read preview.9 and older profiles. The next bar Apply writes Columns instead.
         public int? Width { get; set; }
         public int? Gap { get; set; }
@@ -60,12 +76,15 @@ namespace deskmonitor
 
         internal ModulePreference Copy() => (ModulePreference)MemberwiseClone();
         internal bool SameAs(ModulePreference other) => other != null &&
-            Placement == other.Placement && Width == other.Width && Gap == other.Gap &&
+            KeepOffline == other.KeepOffline && IconOnly == other.IconOnly && Color == other.Color &&
+            AlertColor == other.AlertColor && Threshold == other.Threshold && HeatThreshold == other.HeatThreshold &&
+            Below == other.Below && HeatBelow == other.HeatBelow && Placement == other.Placement && Width == other.Width && Gap == other.Gap &&
             PluginStyle == other.PluginStyle && Mark == other.Mark && DownloadMark == other.DownloadMark &&
             Meter == other.Meter && Font == other.Font && ReadingSize == other.ReadingSize &&
             CaptionSize == other.CaptionSize && IconSize == other.IconSize;
 
-        internal bool Empty => Placement == null && Width == null && Gap == null &&
+        internal bool Empty => KeepOffline == null && IconOnly == null && Color == null && AlertColor == null &&
+            Threshold == null && HeatThreshold == null && Below == null && HeatBelow == null && Placement == null && Width == null && Gap == null &&
             PluginStyle == null && Mark == null && DownloadMark == null && Meter == null &&
             Font == null && ReadingSize == null && CaptionSize == null && IconSize == null;
     }
@@ -78,12 +97,34 @@ namespace deskmonitor
         private static readonly ModuleStyle PluginDefault = new ModuleStyle(new ModulePreference(), true);
         public static ModuleStyle DefaultFor(int slot) => slot >= TaskbarWindow.FirstPluginSlot ? PluginDefault : Default;
         public readonly string Placement, PluginStyle;
+        public readonly bool IconOnly;
+        private readonly int? _color, _alert;
+        private readonly double? _threshold, _heat;
+        private readonly bool _below, _heatBelow;
+        public static int? ParseColor(string value) =>
+            value?.Length == 7 && value[0] == '#' && int.TryParse(value.Substring(1),
+                System.Globalization.NumberStyles.AllowHexSpecifier, null, out int rgb) ? rgb : (int?)null;
+
+        public int? ResolveColor(double value, bool heat)
+        {
+            var limit = heat ? _heat : _threshold;
+            bool below = heat ? _heatBelow : _below;
+            return limit.HasValue && !double.IsNaN(value) && !double.IsInfinity(value) &&
+                (below ? value < limit.Value : value > limit.Value) ? _alert ?? 0xFF6157 : _color;
+        }
         public readonly string Font, Meter;
         public readonly int ReadingSize, CaptionSize, IconSize;
         public bool CustomText => Font != "Segoe UI" || CaptionSize != 13 || ReadingSize != 13;
         public readonly ModuleMark Mark, Download;
         public ModuleStyle(ModulePreference p, bool plugin = false)
         {
+            IconOnly = p.IconOnly == true;
+            _color = ParseColor(p.Color);
+            _alert = ParseColor(p.AlertColor);
+            _threshold = p.Threshold;
+            _heat = p.HeatThreshold;
+            _below = p.Below == true;
+            _heatBelow = p.HeatBelow == true;
             Placement = p.Placement is "Solo" or "Half" or "Stack" or "Side" ? p.Placement : null;
             PluginStyle = p.PluginStyle is "Icon" or "Value" or "Both" or "Hidden" or "ColorRing" or "SegmentedRing" ? p.PluginStyle : null;
             Font = string.IsNullOrWhiteSpace(p.Font) || p.Font.Length > 100 || p.Font.Any(char.IsControl)

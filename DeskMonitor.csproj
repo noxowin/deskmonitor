@@ -12,7 +12,7 @@
          it (VersionInfo.Current reads the latter at runtime). The host release tag follows
          this property. src\Properties\AssemblyInfo.cs keeps only what the SDK does
          NOT generate (the WPF ThemeInfo attribute, ComVisible). -->
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
     <!-- The SDK stamps InformationalVersion with the commit hash unless this is off —
          关于页显示与发布标签一致的版本（含可选预览后缀）。 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -71,6 +71,8 @@
     <!-- System.Drawing: only for Icon.ExtractAssociatedIcon / SystemIcons (the per-process
          icons ProcessIconCache shares with the five detail views' process lists). -->
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="Microsoft.VisualBasic" />
     <!-- System.Runtime.Serialization: DataContractJsonSerializer for the Clash/Mihomo
          /connections payload (ClashSampler) — a GAC framework assembly, so Costura
          (which only embeds copied package DLLs) is unaffected. -->
@@ -87,4 +89,17 @@
     <Resource Include="assets\deskmonitor-icon.png" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <ShareCompilerOptions Condition="Exists('C:\Program Files\mingw64\bin\as.exe')">-B&quot;C:/Program Files/mingw64/bin/&quot;</ShareCompilerOptions>
+    <ShareBinary>$(BaseIntermediateOutputPath)$(Configuration)\DeskMonitor.Share.dll</ShareBinary>
+  </PropertyGroup>
+  <Target Name="BuildShareCommand" BeforeTargets="PrepareForBuild" Inputs="src\Shell\ShareCommand.cpp" Outputs="$(ShareBinary)">
+    <MakeDir Directories="$(BaseIntermediateOutputPath)$(Configuration)" />
+    <Exec Command="g++.exe $(ShareCompilerOptions) -std=c++17 -Os -s -static -shared -Wl,--no-insert-timestamp -o &quot;$(ShareBinary)&quot; src\Shell\ShareCommand.cpp -lole32 -luuid -lshlwapi" />
+  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="$(ShareBinary)" LogicalName="DeskMonitor.Share.dll" />
+    <EmbeddedResource Include="src\Shell\Share.appxmanifest" LogicalName="Share.appxmanifest" />
+    <EmbeddedResource Include="assets\deskmonitor-icon.png" LogicalName="Share.png" />
+  </ItemGroup>
 </Project>

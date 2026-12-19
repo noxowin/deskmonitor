@@ -112,10 +112,12 @@ namespace deskmonitor
                 var first = cell;
                 first.bottom = cell.top = (cell.top + cell.bottom) / 2;
                 Reading(value, first);
+                s.ReadingInk(3, true);
                 Reading(temperature, cell);
             }
             else
             {
+                if (temperature != null && !showValue) s.ReadingInk(3, true);
                 string text = temperature == null ? value : showValue ? value + MetricSizing.Divider + temperature : temperature;
                 Reading(text, cell);
             }

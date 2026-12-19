@@ -29,6 +29,7 @@ namespace deskmonitor
         void IDetailView.Refresh(SystemSnapshot snapshot)
         {
             var section = snapshot.Plugins.SectionFor(_target.Slot);
+            if (section?.Retired == true) section = null;
             if (_hasSnapshot && ReferenceEquals(section, _previous)) return;
             _hasSnapshot = true;
             _previous = section;

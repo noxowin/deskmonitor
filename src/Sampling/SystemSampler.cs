@@ -120,7 +120,7 @@ namespace deskmonitor
     {
         private readonly CpuSampler _cpu = new CpuSampler();
         private readonly RamSampler _ram = new RamSampler();
-        private readonly NetSampler _net = new NetSampler();
+        private readonly NetRateWorker _net = new NetRateWorker(System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces);
         private readonly SystemSummarySampler _summary = new SystemSummarySampler();
         // Per-process CPU + memory + process/thread/handle totals from the same enumeration
         // (replaces what used to be a separate Process.GetProcesses() in the summary sampler).
@@ -294,18 +294,16 @@ namespace deskmonitor
         {
             _plugins.Shutdown();
             bool released = _procNet.Shutdown();
+            bool ratesStopped = _net.Shutdown();
             bool netStopped = _netInfo.Shutdown();
             bool clashStopped = _clash.Shutdown();
             _gpu.Shutdown();
-            return released && netStopped && clashStopped;
+            return released && ratesStopped && netStopped && clashStopped;
         }
 
         // ---------- slow-step diagnostics (the reported 「卡死几秒后自己恢复」) ----------
-        // The whole tick runs on the taskbar thread, and while one of these calls blocks the
-        // widget cannot repaint: it just holds its last frame and ignores clicks until the
-        // call returns. Nothing in the log said WHICH call, so every step is timed here and
-        // only a step over the threshold logs — the per-tick path stays silent (gotcha §5),
-        // while the next occurrence names the blocking call and its duration.
+        // The sampling STA times its own work. Network selection and counter timing
+        // are recorded inside NetSampler, independently of snapshot publication.
         private const int SlowStepMs = 150;
 
         private static T Timed<T>(string what, Func<T> step)
@@ -314,7 +312,7 @@ namespace deskmonitor
             long t0 = Stopwatch.GetTimestamp();
             T result = step();
             long ms = (Stopwatch.GetTimestamp() - t0) * 1000L / Stopwatch.Frequency;
-            if (ms >= SlowStepMs) Logger.Warn($"采样慢步骤：{what} 用时 {ms}ms");
+            if (ms >= SlowStepMs) Logger.WarnOnce("slow-sample-" + what, $"采样慢步骤：{what} 用时 {ms}ms");
             return result;
         }
 
@@ -324,7 +322,7 @@ namespace deskmonitor
             long t0 = Stopwatch.GetTimestamp();
             step();
             long ms = (Stopwatch.GetTimestamp() - t0) * 1000L / Stopwatch.Frequency;
-            if (ms >= SlowStepMs) Logger.Warn($"采样慢步骤：{what} 用时 {ms}ms");
+            if (ms >= SlowStepMs) Logger.WarnOnce("slow-sample-" + what, $"采样慢步骤：{what} 用时 {ms}ms");
         }
 
         public SystemSnapshot Sample()
@@ -339,6 +337,7 @@ namespace deskmonitor
             bool diskOn = (mask & MaskDisk) != 0;
             bool gpuOn = (mask & MaskGpu) != 0;
             bool netOn = (mask & MaskNet) != 0;
+            _net.Request(_netAdapterId, netOn);
 
             // A metric that was JUST re-enabled this tick has stale delta baselines (its
             // samplers weren't called while off — a first Sample now would average the
@@ -409,7 +408,7 @@ namespace deskmonitor
 
             if (netOn)
             {
-                var (netUp, netDown, netAdapter, netUpHist, netDownHist) = Timed("网络速率(GetIfTable2)", () => _net.Sample(_netAdapterId));
+                var rates = Timed("读取网络工作线程结果", () => _net.Read(_netAdapterId));
                 // Hand the Clash/Mihomo endpoint to the controller poller (cheap volatile
                 // writes; its background thread retargets on change) — the integration off
                 // → null (the poll thread idles); an unset address → the conventional
@@ -426,18 +425,18 @@ namespace deskmonitor
                 var procNet = Timed("进程网络(SRUM 实时 API)", () => _procNet.Sample(pidToName, mergeByPath, _clash.Latest));
                 // Hand the current adapter to the connection-info sampler — its background
                 // thread does the slow work; Sample() below is just a volatile read.
-                _netInfo.Adapter = _net.CurrentAdapter;
+                _netInfo.Adapter = rates?.Adapter;
                 // Same hand-off for the 公网 IP lookup switch (cheap volatile write; the
                 // poll thread drops its cached address and stops BOTH the HTTP queries
                 // and the 公网延迟 ICMP probe on off).
                 _netInfo.PublicIpLookupEnabled = _publicIpLookupEnabled;
                 if (!netPrime)
                 {
-                    snapshot.NetUpBytesPerSec = netUp;
-                    snapshot.NetDownBytesPerSec = netDown;
-                    snapshot.NetAdapterName = netAdapter;
-                    snapshot.NetUpHistory = netUpHist;
-                    snapshot.NetDownHistory = netDownHist;
+                    if (rates != null)
+                    {
+                        (snapshot.NetUpBytesPerSec, snapshot.NetDownBytesPerSec, snapshot.NetAdapterName,
+                            snapshot.NetUpHistory, snapshot.NetDownHistory) = rates.Rates;
+                    }
                     snapshot.NetInfo = _netInfo.Sample();
                     snapshot.TopNetProcesses = procNet;
                 }

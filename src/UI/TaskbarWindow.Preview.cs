@@ -31,13 +31,14 @@ namespace deskmonitor
         }
 
         private BarDraft _lastPreview;
+        private BarDraft _stressSource, _stressDraft;
 
         // Draw the pending layout into its own target. Both bitmaps are scoped to
         // this call so no preview resource survives a resize or device rebuild.
         private void PublishPreview(RenderState live)
         {
             var request = _preview;
-            if (request == null) { _lastPreview = null; return; }
+            if (request == null) { _stressSource = _stressDraft = _lastPreview = null; return; }
             long now = (long)SystemInfo.GetTickCount64();
             if (ReferenceEquals(request.Draft, _lastPreview) && now - _previewAt < 90) return;
             _lastPreview = request.Draft;
@@ -46,10 +47,20 @@ namespace deskmonitor
             var liveLayout = _cachedLayout;
             try
             {
-                var layout = ComputeModuleLayout(draft.Display.VisibleMask(_samplingEnabledMask),
-                    draft.Gpu.Content, live.Vertical, live.AvailWidthDip, draft.Compact, draft.Order,
-                    live.Snapshot.Plugins, true, draft.Layout, live.LogicalHeight);
+                if (request.Stress)
+                {
+                    if (_stressSource != draft)
+                    {
+                        _stressDraft = StressExample.Layout(draft);
+                        _stressSource = draft;
+                    }
+                    draft = _stressDraft;
+                }
                 var s = live.PreviewState(draft);
+                if (request.Stress) s.Snapshot = StressExample.Snapshot;
+                var layout = ComputeModuleLayout(draft.Display.VisibleMask(request.Stress ? SystemSampler.DefaultMask : _samplingEnabledMask),
+                    draft.Gpu.Content, live.Vertical, live.AvailWidthDip, draft.Compact, draft.Order,
+                    s.Snapshot.Plugins, true, draft.Layout, live.LogicalHeight);
                 if (layout.Vertical) s.LogicalHeight = layout.Height;
                 var size = new D2D_SIZE_U
                 {
@@ -77,7 +88,7 @@ namespace deskmonitor
                 props.bitmapOptions = D2D1_BITMAP_OPTIONS.D2D1_BITMAP_OPTIONS_CPU_READ |
                     D2D1_BITMAP_OPTIONS.D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
                 s.D2dContext.Object.CreateBitmap(size, IntPtr.Zero, 0, ref props, out ID2D1Bitmap1 bitmap).ThrowOnError();
-                var frame = new OverlayFrame { Draft = draft, Width = (int)size.width, Height = (int)size.height,
+                var frame = new OverlayFrame { Draft = request.Draft, Width = (int)size.width, Height = (int)size.height,
                     Dpi = s.Dpi, Light = s.LightTaskbar, Vertical = layout.Vertical };
                 using (var copy = new ComObject<ID2D1Bitmap1>(bitmap))
                 {
@@ -95,7 +106,7 @@ namespace deskmonitor
                     if (TryPosRect(layout, 0, s.LogicalHeight / 2, s.LogicalHeight, pos, out var bounds))
                     {
                         int slot = layout.EditorSlotAt(pos);
-                        frame.Items.Add((slot, bounds));
+                        if (slot < StressExample.Start) frame.Items.Add((slot, bounds));
                         if (layout.Vertical || frame.Dimensions.ContainsKey(slot)) continue;
                         int other = layout.EditorSlotAt(pos ^ 1);
                         frame.Dimensions[slot] = (other >= 0 && other != slot,
@@ -103,14 +114,15 @@ namespace deskmonitor
                     }
                 if (!layout.Vertical)
                     for (int g = 0; g < layout.Groups; g++)
-                        frame.Columns.Add((layout.EditorSlotAt(2 * g), layout.EditorSlotAt(2 * g + 1),
-                            (int)layout.GroupW(g), (int)layout.ContentWidth(g, false)));
+                        if (layout.EditorSlotAt(2 * g) < StressExample.Start && layout.EditorSlotAt(2 * g + 1) < StressExample.Start)
+                            frame.Columns.Add((layout.EditorSlotAt(2 * g), layout.EditorSlotAt(2 * g + 1),
+                                (int)layout.GroupW(g), (int)layout.ContentWidth(g, false)));
                 if (_preview == request) request.Publish(frame);
             }
             catch (Exception ex)
             {
                 Logger.WarnOnce("overlay-preview", "状态栏预览暂不可用", ex);
-                if (_preview == request) request.Publish(new OverlayFrame { Draft = draft });
+                if (_preview == request) request.Publish(new OverlayFrame { Draft = request.Draft });
             }
             finally { _cachedLayout = liveLayout; }
         }

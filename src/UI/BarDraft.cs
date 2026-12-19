@@ -34,11 +34,13 @@ namespace deskmonitor
     // UI-owned preferences are replaced on edit, never mutated after publication.
     internal sealed class BarDraft
     {
+        public List<BarProfile> Profiles { get; set; }
         public readonly MetricDisplay Display;
         public readonly Dictionary<string, ModulePreference> Options;
         public readonly Dictionary<int, ColumnPreference> Columns;
         public readonly ModuleLayout Layout;
         public readonly int[] Order;
+        internal readonly Dictionary<int,string> Keys;
         public readonly bool Compact, Separators;
         public readonly GpuBarOptions Gpu;
 
@@ -49,6 +51,7 @@ namespace deskmonitor
             Display = display;
             Options = options.ToDictionary(p => p.Key, p => p.Value?.Copy(), StringComparer.OrdinalIgnoreCase);
             Order = (int[])order.Clone();
+            Keys = Order.Distinct().ToDictionary(i => i, keyFor);
             Columns = ColumnPreference.Copy(columns);
             Layout = new ModuleLayout(Order, keyFor, Options, Columns, Display);
             Compact = compact;
@@ -69,7 +72,7 @@ namespace deskmonitor
         }
 
         public bool SameAs(BarDraft other) =>
-            Compact == other.Compact && Gpu.Equals(other.Gpu) && Separators == other.Separators &&
+            ReferenceEquals(Profiles, other.Profiles) && Compact == other.Compact && Gpu.Equals(other.Gpu) && Separators == other.Separators &&
             Display.SameAs(other.Display) && Order.SequenceEqual(other.Order) &&
             Columns.Count == other.Columns.Count && Columns.All(entry =>
                 other.Columns.TryGetValue(entry.Key, out var column) &&
@@ -95,10 +98,13 @@ namespace deskmonitor
 
         public void WriteTo(AppSettings settings, PluginDisplayOrder catalog)
         {
+            settings.BarProfiles = Profiles;
             settings.Modules = Options.Count == 0 ? null : Options;
             settings.Columns = Columns.Count == 0 ? null : Columns;
             settings.MetricDisplay = Display.ToSettings();
             settings.DisplayOrder = catalog.SaveOrder(Order, settings.DisplayOrder);
+            if (settings.DisplayOrder == null && Options.Values.Any(option => option?.KeepOffline == true))
+                settings.DisplayOrder = Order.Select(catalog.KeyFor).Where(k => k != null).ToList();
             settings.ItemOrder = null;
             settings.CompactLayout = Compact ? true : (bool?)null;
             settings.ShowSeparators = Separators ? (bool?)null : false;
@@ -111,6 +117,7 @@ namespace deskmonitor
 
     internal sealed class PreviewRequest
     {
+        public bool Stress;
         public readonly BarDraft Draft;
         public readonly Action<OverlayFrame> Publish;
         public PreviewRequest(BarDraft draft, Action<OverlayFrame> publish)

@@ -161,6 +161,7 @@ namespace deskmonitor
                 int slot = SlotAt(pos);
                 if (slot < 0) return 0;
                 var style = StyleAt(pos);
+                if (slot < FirstPluginSlot && style.IconOnly) return style.IconSize + (Compact ? 4 : 8);
                 bool ringOnly = RingEnabled(slot) && style.Meter == "Ring" && !TwoValues(slot);
                 if (UsesCompactIcon(pos))
                     return (float)Math.Ceiling(IconExtent(pos)) + (Compact ? 2f : 4f);

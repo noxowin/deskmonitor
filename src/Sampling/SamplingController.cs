@@ -289,6 +289,7 @@ namespace deskmonitor
 
             foreach (Action<SystemSnapshot> subscriber in changed.GetInvocationList())
             {
+                long start = Stopwatch.GetTimestamp();
                 try
                 {
                     subscriber(snapshot);
@@ -297,7 +298,11 @@ namespace deskmonitor
                 {
                     Logger.WarnOnce("snapshot-subscriber", "快照订阅者异常（已隔离，采样线程继续）", ex);
                 }
+                long ms = ElapsedMilliseconds(start);
+                if (ms >= 150) Logger.WarnOnce("slow-subscriber-" + subscriber.Method.Name,
+                    $"快照订阅者 {subscriber.Method.Name} 用时 {ms}ms");
             }
+            LastTickTickCount = (long)SystemInfo.GetTickCount64();
         }
 
         private void WaitForNextSample(SystemSampler sampler)
@@ -328,6 +333,7 @@ namespace deskmonitor
                     }
                     remaining = Math.Min(remaining, nextTransfer - elapsed);
                 }
+                CrashTrace.NoteStep("等待下一次采样");
                 _wake.WaitOne((int)remaining);
             }
         }

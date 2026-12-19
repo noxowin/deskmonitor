@@ -30,7 +30,7 @@ namespace deskmonitor
         {
             bool segmented = module.PluginStyle == null ? options.TaskbarStyle == BatteryTaskbarStyle.SegmentedRing
                 : module.PluginStyle == "SegmentedRing";
-            int percent = row.BatteryPercent.Value; // UsesBatteryRing requires a numeric reading.
+            if (row.BatteryPercent is not int percent) return;
             // Fit the stroke inside the smaller edge, including compact rows and floating cards.
             float diameter = FitPluginIcon(module.IconSize, Math.Min(cell.right - cell.left, cell.bottom - cell.top));
             var iconBrush = row.IsStale ? state.LabelBrush : state.TextBrush;
@@ -66,7 +66,7 @@ namespace deskmonitor
             {
                 var ring = new D2D1_ELLIPSE { point = center, radiusX = radius, radiusY = radius };
                 target.DrawEllipse(ref ring, track, stroke, null);
-                if (!row.IsStale)
+                if (!row.IsStale && !state.CustomColorRef.HasValue)
                 {
                     SetBrushColor(state.BatteryColorBrush, BatteryRingColor(state.LightTaskbar, row.IsCharging, percent, options.LowThreshold));
                     fill = state.BatteryColorBrush.Object;

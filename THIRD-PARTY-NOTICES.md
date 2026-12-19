@@ -14,6 +14,7 @@
 | Gravity UI broadcast-signal 图标 | [MIT](licenses/GravityUI.Icons.txt) · [SVG 源码](https://github.com/gravity-ui/icons/blob/main/svgs/broadcast-signal.svg) |
 | Fody 6.8.0、Costura.Fody 5.7.0 | [Fody 许可](licenses/Fody.txt) · [Costura 许可](licenses/Costura.Fody.txt) · [Costura 源码](https://github.com/Fody/Costura) |
 | .NET 兼容性组件 | [Microsoft 许可](licenses/Microsoft.NET.txt) · [第三方声明](licenses/Microsoft.NET.ThirdParty.txt) |
+| 文件右键菜单的原生组件 | [MinGW-w64](licenses/mingw-w64-COPYING.MinGW-w64.txt) · [MinGW-w64 运行库](licenses/mingw-w64-COPYING.MinGW-w64-runtime.txt) · [GCC 运行库例外](licenses/gcc-COPYING.RUNTIME.txt) · [GPLv3](licenses/gcc-COPYING3.txt) · [winpthreads](licenses/winpthreads-COPYING.txt) |
 
 本仓库提供对应版本的宿主源码。使用 `dotnet build DeskMonitor.csproj -c Release -p:DisableFody=true` 可构建使用外置 DLL 的版本，以便替换依赖后调试和重新构建。直接构建时使用的准确依赖版本记录在 [DeskMonitor.csproj](DeskMonitor.csproj) 中。
 
